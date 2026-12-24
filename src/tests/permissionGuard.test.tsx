@@ -10,13 +10,12 @@ const user: AuthUser = {
   id: '1',
   fullName: 'Test User',
   email: 'test@university.edu',
-  mustChangePassword: false,
   permissions: ['USER_VIEW'],
 }
 
 test('permission guard hides content without permission', () => {
   render(
-    <AuthContext.Provider value={{ user, login: () => undefined, logout: () => undefined, clearMustChangePassword: () => undefined, hasPermission: (permission) => user.permissions.includes(permission) }}>
+    <AuthContext.Provider value={{ user, login: () => undefined, logout: () => undefined, hasPermission: (permission) => user.permissions.includes(permission) }}>
       <MemoryRouter initialEntries={['/private']}>
         <Routes>
           <Route path="/private" element={<RequirePermission permission="USER_CREATE"><div>Private content</div></RequirePermission>} />
@@ -30,7 +29,7 @@ test('permission guard hides content without permission', () => {
 
 test('create-user guard requires both user creation and permission assignment', () => {
   render(
-    <AuthContext.Provider value={{ user, login: () => undefined, logout: () => undefined, clearMustChangePassword: () => undefined, hasPermission: (permission) => user.permissions.includes(permission) }}>
+    <AuthContext.Provider value={{ user, login: () => undefined, logout: () => undefined, hasPermission: (permission) => user.permissions.includes(permission) }}>
       <MemoryRouter initialEntries={['/private']}>
         <Routes>
           <Route path="/private" element={<RequirePermissions permissions={['USER_CREATE', 'PERMISSION_ASSIGN']}><div>Create user</div></RequirePermissions>} />

@@ -23,6 +23,7 @@ import AccountTreeIcon from "@mui/icons-material/AccountTree";
 import AssignmentIcon from "@mui/icons-material/Assignment";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../features/auth/context/useAuth";
+import { canAccessPhase } from "../../shared/utils/workflowAccess";
 import { useDashboard } from "../../features/dashboard/hooks/useDashboard";
 
 interface CommandItem {
@@ -40,12 +41,12 @@ interface CommandPaletteProps {
 }
 
 const WORKFLOW_PHASES = [
-  { phase: 1, title: "1 · Request", subtitle: "Draft, submit, and track procurement requests" },
-  { phase: 2, title: "2 · Review and approval", subtitle: "Committee review, budget checks, and approvals" },
-  { phase: 3, title: "3 · Supplier quotations", subtitle: "Upload scanned postal quotations and enter manual drafts" },
-  { phase: 4, title: "4 · Verify and review", subtitle: "Verify drafted quotations side-by-side against original scans" },
-  { phase: 5, title: "5 · Evaluate and decide", subtitle: "Score technical bids and record award decisions" },
-  { phase: 6, title: "6 · Completion", subtitle: "Issue purchase orders and inspect deliveries" },
+  { phase: 1, title: "1 · Request", subtitle: "Create, submit, and track procurement requests" },
+  { phase: 2, title: "2 · Review and approval", subtitle: "Budget checks, committee decisions, and recalls" },
+  { phase: 3, title: "3 · Supplier quotations", subtitle: "Upload scanned postal quotations and enter quotation data" },
+  { phase: 4, title: "4 · Verify and review", subtitle: "Verify quotation data against the original documents" },
+  { phase: 5, title: "5 · Evaluate and decide", subtitle: "Evaluate bids and submit award recommendations" },
+  { phase: 6, title: "6 · Completion", subtitle: "Purchase orders, inspection, and acceptance" },
 ];
 
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
@@ -73,15 +74,18 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         path: "/profile",
         icon: "profile",
       },
-      {
+    ];
+
+    if (hasPermission("SUPPLIER_VIEW")) {
+      list.push({
         id: "nav-suppliers",
         label: "Supplier Directory",
-        subtitle: "Manage vendor master records (no supplier login role)",
+        subtitle: "Vendor master records (no supplier login role)",
         category: "Navigation",
         path: "/suppliers",
         icon: "workflow",
-      },
-    ];
+      });
+    }
 
     if (hasPermission("USER_VIEW")) {
       list.push({
@@ -97,7 +101,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       list.push({
         id: "nav-users-new",
         label: "Create User",
-        subtitle: "Provision a new account with temporary credentials",
+        subtitle: "Provision a new account and email a password setup link",
         category: "Navigation",
         path: "/admin/users/new",
         icon: "createUser",
@@ -114,7 +118,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       });
     }
 
-    for (const item of WORKFLOW_PHASES) {
+    for (const item of WORKFLOW_PHASES.filter((p) =>
+      canAccessPhase(hasPermission, p.phase),
+    )) {
       list.push({
         id: `wf-${item.phase}`,
         label: item.title,

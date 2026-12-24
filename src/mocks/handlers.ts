@@ -3,9 +3,9 @@ import type {
   AuthUser,
   LoginResponse,
   PermissionCode,
+  RoleCode,
 } from "../shared/types/auth";
 import type { UserRecord } from "../features/admin/users/types/user";
-import type { DashboardOverview } from "../features/dashboard/types/dashboard";
 import type {
   CreateSupplierPayload,
   SupplierRecord,
@@ -15,17 +15,20 @@ import type {
   DeliveryInspectionInfo,
   DraftQuotationPayload,
   ProcurementRequest,
+  ReviewDecision,
   SupplierQuotation,
   VerifyQuotationPayload,
 } from "../features/workflow/types/workflow";
-import { dashboardFixtures } from "./data/dashboardFixtures";
+import { getRoleLabel, isRoleCode } from "../shared/utils/permissions";
+import { canActOnWorkflow } from "../shared/utils/workflowAccess";
+import { buildDashboardOverview, visibleRequests } from "./data/dashboardBuilder";
 import { initialSuppliers } from "./data/supplierFixtures";
 import { initialWorkflowRequests } from "./data/workflowFixtures";
+import { createSeedAccounts, type SeedAccount } from "./data/userFixtures";
 
-interface CreatedMockAccount {
-  accessToken: string;
-  password: string;
-  user: AuthUser;
+interface MockAccount extends SeedAccount {
+  /** Seeded demo accounts keep their password on an admin reset so the demo stays usable. */
+  seeded: boolean;
 }
 
 interface CreateUserBody {
@@ -35,150 +38,54 @@ interface CreateUserBody {
   designation?: string;
   department?: string;
   phone?: string;
+  role?: RoleCode | null;
   permissionIds?: PermissionCode[];
-  initialPassword?: string;
-  mustChangePassword?: boolean;
 }
 
-const createdMockAccounts: CreatedMockAccount[] = [];
-const updatedDemoPasswords = new Map<string, string>();
-
-const seedDirectoryUsers: UserRecord[] = [
-  {
-    id: "usr-001",
-    fullName: "Aisha Perera",
-    email: "aisha.perera@university.edu",
-    employeeNumber: "EMP-001",
-    designation: "System Administrator",
-    department: "Engineering",
-    phone: "+94 77 123 4567",
-    status: "ACTIVE",
-    permissions: [
-      "USER_VIEW",
-      "USER_CREATE",
-      "USER_UPDATE",
-      "USER_SUSPEND",
-      "USER_RESET_CREDENTIALS",
-      "PERMISSION_ASSIGN",
-      "ROLE_VIEW",
-    ],
-    credentialStatus: "ACTIVE",
-  },
-  {
-    id: "usr-002",
-    fullName: "Nimal Fernando",
-    email: "nimal.fernando@university.edu",
-    employeeNumber: "EMP-014",
-    designation: "Head of Department",
-    department: "Engineering",
-    phone: "+94 77 234 5678",
-    status: "ACTIVE",
-    permissions: ["USER_VIEW"],
-    credentialStatus: "ACTIVE",
-  },
-  {
-    id: "usr-003",
-    fullName: "Kamala Silva",
-    email: "kamala.silva@university.edu",
-    employeeNumber: "EMP-027",
-    designation: "Finance Officer",
-    department: "Finance",
-    phone: "+94 77 345 6789",
-    status: "SETUP_PENDING",
-    permissions: ["MOCK_REQUEST_VIEW", "MOCK_BUDGET_REVIEW"],
-    credentialStatus: "SETUP_PENDING",
-  },
-  {
-    id: "usr-004",
-    fullName: "Ruwan Jayasinghe",
-    email: "ruwan.jayasinghe@university.edu",
-    employeeNumber: "EMP-041",
-    designation: "Procurement Officer",
-    department: "Procurement",
-    phone: "+94 77 456 7890",
-    status: "SUSPENDED",
-    permissions: ["MOCK_QUOTATION_VIEW"],
-    credentialStatus: "EXPIRED",
-  },
-];
+const accounts: MockAccount[] = createSeedAccounts().map((account) => ({
+  ...account,
+  seeded: true,
+}));
 
 let workflowStore: ProcurementRequest[] = structuredClone(initialWorkflowRequests);
 let supplierStore: SupplierRecord[] = structuredClone(initialSuppliers);
 
-const systemAdmin: LoginResponse = {
-  accessToken: "mock-access-token-admin",
-  user: {
-    id: "usr-001",
-    fullName: "Aisha Perera",
-    email: "aisha.perera@university.edu",
-    employeeNumber: "EMP-001",
-    designation: "System Administrator",
-    department: "Engineering",
-    phone: "+94 77 123 4567",
-    mustChangePassword: false,
-    permissions: [
-      "USER_VIEW",
-      "USER_CREATE",
-      "USER_UPDATE",
-      "USER_SUSPEND",
-      "USER_RESET_CREDENTIALS",
-      "PERMISSION_ASSIGN",
-      "ROLE_VIEW",
-    ],
-  },
-};
-
-function actorNameFromToken(token?: string): string {
-  const map: Record<string, string> = {
-    "mock-access-token-admin": "Aisha Perera",
-    "mock-access-token-viewer": "Nimal Fernando",
-    "mock-access-token-applicant": "Kavindi Jayawardena",
-    "mock-access-token-committee": "Saman Wijesinghe",
-    "mock-access-token-procurement": "Chamara de Silva",
-    "mock-access-token-evaluator": "Nadeesha Perera",
-    "mock-access-token-data-entry": "Kasun Jayaweera",
-  };
-  if (token && map[token]) return map[token];
-  const created = createdMockAccounts.find((a) => a.accessToken === token);
-  return created?.user.fullName ?? "University Staff";
+function tokenOf(request: Request): string | undefined {
+  return request.headers.get("Authorization")?.replace(/^Bearer /, "");
 }
 
-function getAllDirectoryUsers(): UserRecord[] {
-  return [
-    ...seedDirectoryUsers,
-    ...createdMockAccounts.map(({ user }) => ({
-      id: user.id,
-      fullName: user.fullName,
-      email: user.email,
-      employeeNumber: user.employeeNumber ?? "",
-      designation: user.designation ?? "",
-      department: user.department ?? "",
-      phone: user.phone ?? "",
-      status: (user.mustChangePassword ? "SETUP_PENDING" : "ACTIVE") as UserRecord["status"],
-      permissions: user.permissions,
-      credentialStatus: (user.mustChangePassword
-        ? "SETUP_PENDING"
-        : "ACTIVE") as UserRecord["credentialStatus"],
-    })),
-  ];
+function accountFromRequest(request: Request): MockAccount | undefined {
+  const token = tokenOf(request);
+  return token ? accounts.find((a) => a.accessToken === token) : undefined;
 }
 
-function findMutableDirectoryUser(id: string): UserRecord | undefined {
-  const seeded = seedDirectoryUsers.find((u) => u.id === id);
-  if (seeded) return seeded;
-  const created = createdMockAccounts.find((a) => a.user.id === id);
-  if (!created) return undefined;
+function actorName(request: Request): string {
+  return accountFromRequest(request)?.record.fullName ?? "University Staff";
+}
+
+function actorRole(request: Request): string {
+  return getRoleLabel(accountFromRequest(request)?.record.role);
+}
+
+function actorHas(request: Request, permission: PermissionCode): boolean {
+  return Boolean(accountFromRequest(request)?.record.permissions.includes(permission));
+}
+
+function forbidden(message = "You do not have permission to perform this action.") {
+  return HttpResponse.json({ status: 403, message }, { status: 403 });
+}
+
+function toAuthUser(record: UserRecord): AuthUser {
   return {
-    id: created.user.id,
-    fullName: created.user.fullName,
-    email: created.user.email,
-    employeeNumber: created.user.employeeNumber ?? "",
-    designation: created.user.designation ?? "",
-    department: created.user.department ?? "",
-    phone: created.user.phone ?? "",
-    status: created.user.mustChangePassword ? "SETUP_PENDING" : "ACTIVE",
-    permissions: created.user.permissions,
-    credentialStatus: created.user.mustChangePassword ? "SETUP_PENDING" : "ACTIVE",
+    id: record.id,
+    fullName: record.fullName,
+    email: record.email,
+    employeeNumber: record.employeeNumber,
+    designation: record.designation,
+    department: record.department,
+    phone: record.phone,
+    role: record.role,
+    permissions: [...record.permissions],
   };
 }
 
@@ -195,271 +102,55 @@ export const handlers = [
         { status: 423 },
       );
     }
-    const createdAccount = createdMockAccounts.find(
-      (account) => account.user.email === email,
-    );
-    if (createdAccount) {
-      if (body.password !== createdAccount.password) {
-        return HttpResponse.json(
-          { status: 401, message: "Authentication failed." },
-          { status: 401 },
-        );
-      }
-      return HttpResponse.json({
-        accessToken: createdAccount.accessToken,
-        user: createdAccount.user,
-      });
-    }
-    const expectedPassword = email
-      ? (updatedDemoPasswords.get(email) ?? "University!2026")
-      : "University!2026";
-    if (body.password !== expectedPassword) {
+    const account = accounts.find((a) => a.record.email === email);
+    if (
+      !account ||
+      account.password === null ||
+      account.record.status !== "ACTIVE" ||
+      body.password !== account.password
+    ) {
       return HttpResponse.json(
         { status: 401, message: "Authentication failed." },
         { status: 401 },
       );
     }
-    if (email === "aisha.perera@university.edu") {
-      return HttpResponse.json(systemAdmin);
-    }
-    if (email === "force-change@university.edu") {
-      return HttpResponse.json({
-        accessToken: "mock-access-token-force-change",
-        user: {
-          ...systemAdmin.user,
-          fullName: "Force Change User",
-          email,
-          employeeNumber: "EMP-099",
-          designation: "Staff Member",
-          department: "Engineering",
-          phone: "",
-          mustChangePassword: !updatedDemoPasswords.has(email),
-          permissions: [],
-        },
-      });
-    }
-    if (email === "nimal.fernando@university.edu") {
-      return HttpResponse.json({
-        accessToken: "mock-access-token-viewer",
-        user: {
-          ...systemAdmin.user,
-          id: "usr-002",
-          fullName: "Nimal Fernando",
-          email,
-          employeeNumber: "EMP-014",
-          designation: "Head of Department",
-          department: "Engineering",
-          phone: "+94 77 234 5678",
-          permissions: ["USER_VIEW"],
-        },
-      });
-    }
-    const workflowAccounts: Record<
-      string,
-      {
-        accessToken: string;
-        fullName: string;
-        employeeNumber: string;
-        designation: string;
-        department: string;
-        phone: string;
-        permissions: PermissionCode[];
-      }
-    > = {
-      "applicant.kavindi@university.edu": {
-        accessToken: "mock-access-token-applicant",
-        fullName: "Kavindi Jayawardena",
-        employeeNumber: "EMP-101",
-        designation: "Lecturer",
-        department: "Engineering",
-        phone: "+94 77 101 0101",
-        permissions: [
-          "MOCK_REQUEST_VIEW",
-          "MOCK_REQUEST_CREATE",
-          "MOCK_QUOTATION_VIEW",
-          "MOCK_TECHNICAL_COMMENT",
-        ],
-      },
-      "committee.saman@university.edu": {
-        accessToken: "mock-access-token-committee",
-        fullName: "Saman Wijesinghe",
-        employeeNumber: "EMP-201",
-        designation: "Department Chair",
-        department: "Science",
-        phone: "+94 77 201 0201",
-        permissions: [
-          "MOCK_REQUEST_REVIEW",
-          "MOCK_BUDGET_REVIEW",
-          "MOCK_REQUEST_APPROVE",
-        ],
-      },
-      "procurement.chamara@university.edu": {
-        accessToken: "mock-access-token-procurement",
-        fullName: "Chamara de Silva",
-        employeeNumber: "EMP-301",
-        designation: "Procurement Officer",
-        department: "Procurement",
-        phone: "+94 77 301 0301",
-        permissions: [
-          "MOCK_QUOTATION_VIEW",
-          "MOCK_QUOTATION_MANAGE",
-          "MOCK_QUOTATION_VERIFY",
-          "MOCK_SUPPLIER_MANAGE",
-          "MOCK_PURCHASE_ORDER_MANAGE",
-          "MOCK_DELIVERY_INSPECT",
-        ],
-      },
-      "dataentry.kasun@university.edu": {
-        accessToken: "mock-access-token-data-entry",
-        fullName: "Kasun Jayaweera",
-        employeeNumber: "EMP-351",
-        designation: "Data Entry Operator",
-        department: "Procurement",
-        phone: "+94 77 351 0351",
-        permissions: [
-          "MOCK_REQUEST_VIEW",
-          "MOCK_QUOTATION_VIEW",
-          "MOCK_QUOTATION_DRAFT_ENTRY",
-          "MOCK_SUPPLIER_MANAGE",
-        ],
-      },
-      "evaluator.nadeesha@university.edu": {
-        accessToken: "mock-access-token-evaluator",
-        fullName: "Nadeesha Perera",
-        employeeNumber: "EMP-401",
-        designation: "Technical Evaluator",
-        department: "Engineering",
-        phone: "+94 77 401 0401",
-        permissions: [
-          "MOCK_QUOTATION_VIEW",
-          "MOCK_TECHNICAL_EVALUATE",
-          "MOCK_EVALUATION_REVIEW",
-        ],
-      },
-      "empty.dashboard@university.edu": {
-        accessToken: "mock-access-token-empty",
-        fullName: "Demo User",
-        employeeNumber: "EMP-501",
-        designation: "Staff Member",
-        department: "Administration",
-        phone: "",
-        permissions: [],
-      },
+    const response: LoginResponse = {
+      accessToken: account.accessToken,
+      user: toAuthUser(account.record),
     };
-    const workflowAccount = email ? workflowAccounts[email] : undefined;
-    if (workflowAccount) {
-      return HttpResponse.json({
-        accessToken: workflowAccount.accessToken,
-        user: {
-          id: workflowAccount.accessToken,
-          fullName: workflowAccount.fullName,
-          email: email ?? "",
-          employeeNumber: workflowAccount.employeeNumber,
-          designation: workflowAccount.designation,
-          department: workflowAccount.department,
-          phone: workflowAccount.phone,
-          mustChangePassword: false,
-          permissions: workflowAccount.permissions,
-        },
-      });
-    }
-    return HttpResponse.json(
-      { status: 401, message: "Authentication failed." },
-      { status: 401 },
-    );
+    return HttpResponse.json(response);
   }),
 
   http.get("/api/dashboard/overview", ({ request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
-    const overview = token ? dashboardFixtures[token] : undefined;
-    if (overview) return HttpResponse.json(overview);
-
-    const account = createdMockAccounts.find(
-      (createdAccount) => createdAccount.accessToken === token,
-    );
-    if (account) {
-      const { user } = account;
-      const has = (permission: PermissionCode) =>
-        user.permissions.includes(permission);
-      const createdOverview: DashboardOverview = {
-        user: {
-          fullName: user.fullName,
-          department: user.department,
-          designation: user.designation,
-        },
-        statistics: has("USER_VIEW")
-          ? [
-            {
-              id: "users",
-              title: "Registered users",
-              value: getAllDirectoryUsers().length,
-              requiredPermissions: ["USER_VIEW"],
-              destination: "/admin/users",
-            },
-          ]
-          : [],
-        pendingActions: [],
-        workflowSummary: [],
-        recentActivities: [],
-        quickActions: [
-          ...(has("USER_VIEW")
-            ? [
-              {
-                id: "manage-users",
-                label: "Manage users",
-                destination: "/admin/users",
-                requiredPermissions: ["USER_VIEW"] as PermissionCode[],
-              },
-            ]
-            : []),
-          ...(has("USER_CREATE") && has("PERMISSION_ASSIGN")
-            ? [
-              {
-                id: "create-user",
-                label: "Create user",
-                destination: "/admin/users/new",
-                requiredPermissions: [
-                  "USER_CREATE",
-                  "PERMISSION_ASSIGN",
-                ] as PermissionCode[],
-              },
-            ]
-            : []),
-          ...(has("ROLE_VIEW")
-            ? [
-              {
-                id: "role-templates",
-                label: "View role templates",
-                destination: "/admin/roles",
-                requiredPermissions: ["ROLE_VIEW"] as PermissionCode[],
-              },
-            ]
-            : []),
-        ],
-      };
-      return HttpResponse.json(createdOverview);
+    const account = accountFromRequest(request);
+    if (!account) {
+      return HttpResponse.json(
+        { status: 401, message: "Authentication required." },
+        { status: 401 },
+      );
     }
-
     return HttpResponse.json(
-      { status: 401, message: "Authentication required." },
-      { status: 401 },
+      buildDashboardOverview(account.record, workflowStore, accounts.length),
     );
   }),
 
   http.get("/api/admin/users", ({ request }) => {
+    if (!actorHas(request, "USER_VIEW")) return forbidden();
     const url = new URL(request.url);
     const search = url.searchParams.get("search")?.toLowerCase() ?? "";
     const status = url.searchParams.get("status") ?? "";
     const department = url.searchParams.get("department") ?? "";
-    const users = getAllDirectoryUsers().filter(
-      (user) =>
-        (!search ||
-          `${user.fullName} ${user.email} ${user.employeeNumber}`
-            .toLowerCase()
-            .includes(search)) &&
-        (!status || user.status === status) &&
-        (!department || user.department === department),
-    );
+    const users = accounts
+      .map((a) => a.record)
+      .filter(
+        (user) =>
+          (!search ||
+            `${user.fullName} ${user.email} ${user.employeeNumber}`
+              .toLowerCase()
+              .includes(search)) &&
+          (!status || user.status === status) &&
+          (!department || user.department === department),
+      );
     return HttpResponse.json({
       content: users,
       totalElements: users.length,
@@ -469,102 +160,78 @@ export const handlers = [
     });
   }),
 
-  http.get("/api/admin/users/:id", ({ params }) => {
-    const record = findMutableDirectoryUser(String(params.id));
-    if (!record) {
+  http.get("/api/admin/users/:id", ({ params, request }) => {
+    if (!actorHas(request, "USER_VIEW")) return forbidden();
+    const account = accounts.find((a) => a.record.id === String(params.id));
+    if (!account) {
       return HttpResponse.json(
         { status: 404, message: "User not found." },
         { status: 404 },
       );
     }
-    return HttpResponse.json(record);
+    return HttpResponse.json(account.record);
   }),
 
   http.patch("/api/admin/users/:id", async ({ params, request }) => {
     const body = (await request.json()) as Partial<UserRecord>;
     const id = String(params.id);
-    const seeded = seedDirectoryUsers.find((u) => u.id === id);
-    if (seeded) {
-      if (body.fullName !== undefined) seeded.fullName = body.fullName;
-      if (body.designation !== undefined) seeded.designation = body.designation;
-      if (body.department !== undefined) seeded.department = body.department;
-      if (body.phone !== undefined) seeded.phone = body.phone;
-      if (body.permissions !== undefined) seeded.permissions = body.permissions;
-      return HttpResponse.json(seeded);
+    const account = accounts.find((a) => a.record.id === id);
+    if (!account) return HttpResponse.json({ status: 404 }, { status: 404 });
+    const changesAccess = body.permissions !== undefined || body.role !== undefined;
+    if (body.fullName !== undefined || body.designation !== undefined ||
+      body.department !== undefined || body.phone !== undefined) {
+      if (!actorHas(request, "USER_UPDATE")) return forbidden();
     }
-    const created = createdMockAccounts.find((a) => a.user.id === id);
-    if (created) {
-      created.user = {
-        ...created.user,
-        fullName: body.fullName ?? created.user.fullName,
-        designation: body.designation ?? created.user.designation,
-        department: body.department ?? created.user.department,
-        phone: body.phone ?? created.user.phone,
-        permissions: body.permissions ?? created.user.permissions,
-      };
-      return HttpResponse.json(findMutableDirectoryUser(id));
+    if (changesAccess) {
+      if (!actorHas(request, "PERMISSION_ASSIGN")) return forbidden();
+      // Separation of duties, rule 9: no one changes their own permissions.
+      if (accountFromRequest(request)?.record.id === id) {
+        return forbidden("You cannot change your own permissions.");
+      }
     }
-    return HttpResponse.json({ status: 404 }, { status: 404 });
+    const record = account.record;
+    if (body.fullName !== undefined) record.fullName = body.fullName;
+    if (body.designation !== undefined) record.designation = body.designation;
+    if (body.department !== undefined) record.department = body.department;
+    if (body.phone !== undefined) record.phone = body.phone;
+    if (body.role !== undefined) record.role = isRoleCode(body.role) ? body.role : null;
+    if (body.permissions !== undefined) record.permissions = body.permissions;
+    return HttpResponse.json(record);
   }),
 
   http.post("/api/admin/users/:id/status", async ({ params, request }) => {
     const body = (await request.json()) as { status: UserRecord["status"] };
     const id = String(params.id);
-    const seeded = seedDirectoryUsers.find((u) => u.id === id);
-    if (seeded) {
-      seeded.status = body.status;
-      return HttpResponse.json(seeded);
+    if (!actorHas(request, "USER_SUSPEND")) return forbidden();
+    // Separation of duties, rule 9: no one suspends their own account.
+    if (accountFromRequest(request)?.record.id === id) {
+      return forbidden("You cannot suspend your own account.");
     }
-    return HttpResponse.json(findMutableDirectoryUser(id) ?? { status: 404 });
+    const account = accounts.find((a) => a.record.id === id);
+    if (!account) return HttpResponse.json({ status: 404 }, { status: 404 });
+    account.record.status = body.status;
+    return HttpResponse.json(account.record);
   }),
 
-  http.post("/api/admin/users/:id/reset-password", async ({ params, request }) => {
-    const body = (await request.json()) as { temporaryPassword?: string };
-    const id = String(params.id);
-    const seeded = seedDirectoryUsers.find((u) => u.id === id);
-    if (seeded) {
-      seeded.status = "SETUP_PENDING";
-      seeded.credentialStatus = "SETUP_PENDING";
-      if (body.temporaryPassword) {
-        updatedDemoPasswords.set(seeded.email, body.temporaryPassword);
-      }
-      return HttpResponse.json(seeded);
-    }
-    const created = createdMockAccounts.find((a) => a.user.id === id);
-    if (created && body.temporaryPassword) {
-      created.password = body.temporaryPassword;
-      created.user.mustChangePassword = true;
-      return HttpResponse.json(findMutableDirectoryUser(id));
-    }
-    return HttpResponse.json({ status: 404 }, { status: 404 });
+  // The real backend issues a single-use token and emails a
+  // /reset-password#token=... link; the admin never sees or sets a password.
+  http.post("/api/admin/users/:id/reset-password", ({ params, request }) => {
+    if (!actorHas(request, "USER_RESET_CREDENTIALS")) return forbidden();
+    const account = accounts.find((a) => a.record.id === String(params.id));
+    if (!account) return HttpResponse.json({ status: 404 }, { status: 404 });
+    account.record.credentialStatus = "SETUP_PENDING";
+    // Demo passwords are kept so the seeded accounts stay usable.
+    if (!account.seeded) account.password = null;
+    return HttpResponse.json(account.record);
   }),
 
   http.post("/api/admin/users", async ({ request }) => {
-    if (
-      request.headers.get("Authorization") !== "Bearer mock-access-token-admin"
-    ) {
-      return HttpResponse.json(
-        { status: 403, message: "You do not have permission to create users." },
-        { status: 403 },
-      );
+    if (!actorHas(request, "USER_CREATE") || !actorHas(request, "PERMISSION_ASSIGN")) {
+      return forbidden("You do not have permission to create users.");
     }
     const body = (await request.json()) as CreateUserBody;
     const email = body.email?.trim().toLowerCase();
-    const existingEmails = [
-      "aisha.perera@university.edu",
-      "nimal.fernando@university.edu",
-      "kamala.silva@university.edu",
-      "ruwan.jayasinghe@university.edu",
-      "force-change@university.edu",
-      "applicant.kavindi@university.edu",
-      "committee.saman@university.edu",
-      "procurement.chamara@university.edu",
-      "dataentry.kasun@university.edu",
-      "evaluator.nadeesha@university.edu",
-      "empty.dashboard@university.edu",
-      ...createdMockAccounts.map((account) => account.user.email),
-    ];
-    if (email && existingEmails.includes(email)) {
+    if (email && accounts.some((a) => a.record.email === email)) {
       return HttpResponse.json(
         {
           status: 409,
@@ -580,91 +247,47 @@ export const handlers = [
       !body.employeeNumber ||
       !body.designation ||
       !body.department ||
-      !body.initialPassword ||
-      body.initialPassword.length < 12 ||
-      !body.mustChangePassword
+      !isRoleCode(body.role)
     ) {
       return HttpResponse.json(
         {
           status: 400,
-          message: "Required user details or temporary password are invalid.",
+          message: "Required user details are missing.",
         },
         { status: 400 },
       );
     }
-    const id = `usr-new-${createdMockAccounts.length + 1}`;
-    const accessToken = `mock-access-token-${id}`;
-    const user: AuthUser = {
-      id,
-      fullName: body.fullName,
-      email,
-      employeeNumber: body.employeeNumber,
-      designation: body.designation,
-      department: body.department,
-      phone: body.phone ?? "",
-      permissions: body.permissionIds ?? [],
-      mustChangePassword: true,
-    };
-    createdMockAccounts.push({
-      accessToken,
-      password: body.initialPassword,
-      user,
+    const id = `usr-new-${accounts.length + 1}`;
+    // The real backend generates a setup token and emails the
+    // /set-password#token=... link; the mock only records the pending account.
+    accounts.push({
+      accessToken: `mock-access-token-${id}`,
+      password: null,
+      seeded: false,
+      record: {
+        id,
+        fullName: body.fullName,
+        email,
+        employeeNumber: body.employeeNumber,
+        designation: body.designation,
+        department: body.department,
+        phone: body.phone ?? "",
+        role: body.role,
+        permissions: body.permissionIds ?? [],
+        status: "SETUP_PENDING",
+        credentialStatus: "SETUP_PENDING",
+      },
     });
-    return HttpResponse.json(
-      { id, status: "ACTIVE", mustChangePassword: true },
-      { status: 201 },
-    );
+    return HttpResponse.json({ id, status: "SETUP_PENDING" }, { status: 201 });
   }),
 
   http.post("/api/auth/change-password", async ({ request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
     const body = (await request.json()) as {
       currentPassword?: string;
       newPassword?: string;
     };
-    const createdAccount = createdMockAccounts.find(
-      (account) => account.accessToken === token,
-    );
-    if (createdAccount) {
-      if (body.currentPassword !== createdAccount.password) {
-        return HttpResponse.json(
-          { status: 400, message: "Current password is incorrect." },
-          { status: 400 },
-        );
-      }
-      if (!body.newPassword || body.newPassword.length < 12) {
-        return HttpResponse.json(
-          {
-            status: 400,
-            message: "New password must be at least 12 characters.",
-          },
-          { status: 400 },
-        );
-      }
-      createdAccount.password = body.newPassword ?? createdAccount.password;
-      createdAccount.user = {
-        ...createdAccount.user,
-        mustChangePassword: false,
-      };
-      return new HttpResponse(null, { status: 204 });
-    }
-    const demoEmailByToken: Record<string, string> = {
-      "mock-access-token-admin": "aisha.perera@university.edu",
-      "mock-access-token-force-change": "force-change@university.edu",
-      "mock-access-token-viewer": "nimal.fernando@university.edu",
-      "mock-access-token-applicant": "applicant.kavindi@university.edu",
-      "mock-access-token-committee": "committee.saman@university.edu",
-      "mock-access-token-procurement": "procurement.chamara@university.edu",
-      "mock-access-token-data-entry": "dataentry.kasun@university.edu",
-      "mock-access-token-evaluator": "evaluator.nadeesha@university.edu",
-      "mock-access-token-empty": "empty.dashboard@university.edu",
-    };
-    const demoEmail = token ? demoEmailByToken[token] : undefined;
-    if (
-      !demoEmail ||
-      body.currentPassword !==
-      (updatedDemoPasswords.get(demoEmail) ?? "University!2026")
-    ) {
+    const account = accountFromRequest(request);
+    if (!account || body.currentPassword !== account.password) {
       return HttpResponse.json(
         { status: 400, message: "Current password is incorrect." },
         { status: 400 },
@@ -679,7 +302,7 @@ export const handlers = [
         { status: 400 },
       );
     }
-    updatedDemoPasswords.set(demoEmail, body.newPassword);
+    account.password = body.newPassword;
     return new HttpResponse(null, { status: 204 });
   }),
 
@@ -690,10 +313,13 @@ export const handlers = [
   ),
 
   // Procurement workflow endpoints
-  http.get("/api/workflow/requests", () => HttpResponse.json(workflowStore)),
+  http.get("/api/workflow/requests", ({ request }) => {
+    const account = accountFromRequest(request);
+    return HttpResponse.json(account ? visibleRequests(account.record, workflowStore) : []);
+  }),
 
   http.post("/api/workflow/requests", async ({ request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+    if (!actorHas(request, "REQUEST_CREATE")) return forbidden();
     const body = (await request.json()) as CreateProcurementPayload;
     const now = new Date().toISOString();
     const num = 40 + workflowStore.length;
@@ -706,7 +332,7 @@ export const handlers = [
       reference: `PR-2026-0${num}`,
       title: body.title,
       department: body.department,
-      requesterName: actorNameFromToken(token),
+      requesterName: actorName(request),
       phase: 2,
       status: "Awaiting Review",
       estimatedTotal,
@@ -724,8 +350,8 @@ export const handlers = [
       comments: [
         {
           id: `c-${Date.now()}`,
-          authorName: actorNameFromToken(token),
-          authorRole: "Applicant",
+          authorName: actorName(request),
+          authorRole: actorRole(request),
           timestamp: now,
           message: "Procurement request submitted for review and budget verification.",
           type: "SYSTEM",
@@ -736,41 +362,8 @@ export const handlers = [
     return HttpResponse.json(created, { status: 201 });
   }),
 
-  http.put("/api/workflow/requests/:id/resubmit", async ({ params, request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
-    const body = (await request.json()) as CreateProcurementPayload;
-    const req = workflowStore.find((r) => r.id === String(params.id));
-    if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
-    const now = new Date().toISOString();
-    req.title = body.title;
-    req.department = body.department;
-    req.budgetCode = body.budgetCode;
-    req.deadline = body.deadline;
-    req.justification = body.justification;
-    req.items = body.items.map((item, idx) => ({
-      ...item,
-      id: `${req.id}-itm-${idx + 1}`,
-    }));
-    req.estimatedTotal = body.items.reduce(
-      (sum, item) => sum + item.quantity * item.estimatedUnitPrice,
-      0,
-    );
-    req.phase = 2;
-    req.status = "Awaiting Review";
-    req.updatedAt = now;
-    req.comments.unshift({
-      id: `c-${Date.now()}`,
-      authorName: actorNameFromToken(token),
-      authorRole: "Applicant",
-      timestamp: now,
-      message: "Updated specifications and resubmitted for committee review.",
-      type: "SYSTEM",
-    });
-    return HttpResponse.json(req);
-  }),
-
   http.post("/api/workflow/requests/:id/budget", async ({ params, request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+    if (!actorHas(request, "BUDGET_CHECK")) return forbidden();
     const body = (await request.json()) as {
       budgetCode: string;
       available: boolean;
@@ -783,8 +376,8 @@ export const handlers = [
     req.updatedAt = now;
     req.comments.unshift({
       id: `c-${Date.now()}`,
-      authorName: actorNameFromToken(token),
-      authorRole: "Finance / Committee",
+      authorName: actorName(request),
+      authorRole: actorRole(request),
       timestamp: now,
       message: `Budget availability confirmed under vote ${body.budgetCode}.`,
       type: "SYSTEM",
@@ -793,39 +386,50 @@ export const handlers = [
   }),
 
   http.post("/api/workflow/requests/:id/review", async ({ params, request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
     const body = (await request.json()) as {
-      decision: "APPROVE" | "RETURN" | "REJECT";
+      decision: ReviewDecision;
       comment: string;
     };
+    const required: PermissionCode =
+      body.decision === "RECALL" ? "REQUEST_RECALL" : "COMMITTEE_DECIDE";
+    if (!actorHas(request, required)) return forbidden();
     const req = workflowStore.find((r) => r.id === String(params.id));
     if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
     const now = new Date().toISOString();
     if (body.decision === "APPROVE") {
       req.phase = 3;
       req.status = "Quotations Open";
-    } else if (body.decision === "RETURN") {
+    } else if (body.decision === "RECALL") {
+      // The recalled request stays locked; the applicant submits the
+      // corrections as a new application with a new reference number.
       req.phase = 1;
-      req.status = "Returned for Modification";
+      req.status = "Recalled";
     } else {
       req.status = "Rejected";
     }
     req.updatedAt = now;
     req.comments.unshift({
       id: `c-${Date.now()}`,
-      authorName: actorNameFromToken(token),
-      authorRole: "Committee",
+      authorName: actorName(request),
+      authorRole: actorRole(request),
       timestamp: now,
-      message: `${body.decision}: ${body.comment}`,
+      message:
+        body.decision === "RECALL"
+          ? `Recalled: ${body.comment} The request stays locked; submit the corrections as a new application.`
+          : `${body.decision === "APPROVE" ? "Approved" : "Rejected"}: ${body.comment}`,
       type: "SYSTEM",
     });
     return HttpResponse.json(req);
   }),
 
   // Supplier master records (NOT user accounts or login roles)
-  http.get("/api/suppliers", () => HttpResponse.json(supplierStore)),
+  http.get("/api/suppliers", ({ request }) => {
+    if (!actorHas(request, "SUPPLIER_VIEW")) return forbidden();
+    return HttpResponse.json(supplierStore);
+  }),
 
   http.post("/api/suppliers", async ({ request }) => {
+    if (!actorHas(request, "SUPPLIER_MANAGE")) return forbidden();
     const body = (await request.json()) as CreateSupplierPayload;
     if (!body.companyName?.trim()) {
       return HttpResponse.json(
@@ -849,6 +453,7 @@ export const handlers = [
   }),
 
   http.patch("/api/suppliers/:id", async ({ params, request }) => {
+    if (!actorHas(request, "SUPPLIER_MANAGE")) return forbidden();
     const body = (await request.json()) as Partial<CreateSupplierPayload>;
     const existing = supplierStore.find((s) => s.id === String(params.id));
     if (!existing) {
@@ -865,13 +470,15 @@ export const handlers = [
   }),
 
   http.post("/api/workflow/requests/:id/quotations", async ({ params, request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+    if (!actorHas(request, "QUOTATION_UPLOAD") || !actorHas(request, "QUOTATION_ENTER")) {
+      return forbidden();
+    }
     const body = (await request.json()) as DraftQuotationPayload;
     const req = workflowStore.find((r) => r.id === String(params.id));
     if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
     const now = new Date().toISOString();
-    const sent = Boolean(body.sendToApplicant);
-    const actor = actorNameFromToken(token);
+    const submitted = Boolean(body.submitForVerification);
+    const actor = actorName(request);
     const quote: SupplierQuotation = {
       id: `q-${Date.now()}`,
       supplierId: body.supplierId,
@@ -890,27 +497,24 @@ export const handlers = [
       documentUrl: body.documentUrl,
       enteredBy: actor,
       enteredAt: now,
-      sentToApplicant: sent,
-      sentToApplicantAt: sent ? now : undefined,
-      verificationStatus: sent ? "SENT_TO_APPLICANT" : "DRAFT_UNVERIFIED",
+      submittedForVerification: submitted,
+      submittedForVerificationAt: submitted ? now : undefined,
+      verificationStatus: submitted ? "PENDING_VERIFICATION" : "DRAFT_UNVERIFIED",
       notes: body.notes,
     };
     req.quotations.push(quote);
     if (req.phase < 4) {
       req.phase = 4;
     }
-    req.status = sent ? "Draft - sent to applicant" : "Draft - unverified";
+    req.status = submitted ? "Pending verification" : "Draft - unverified";
     req.updatedAt = now;
     req.comments.unshift({
       id: `c-${Date.now()}`,
       authorName: actor,
-      authorRole:
-        token === "mock-access-token-data-entry"
-          ? "Data Entry Operator"
-          : "Procurement Officer",
+      authorRole: actorRole(request),
       timestamp: now,
-      message: sent
-        ? `Entered draft quotation from ${body.supplierName}${body.envelopeRef ? ` (${body.envelopeRef})` : ""} and sent to ${req.requesterName} for side-by-side verification.`
+      message: submitted
+        ? `Entered draft quotation from ${body.supplierName}${body.envelopeRef ? ` (${body.envelopeRef})` : ""} and submitted it for verification.`
         : `Saved manual draft quotation from ${body.supplierName}${body.envelopeRef ? ` (${body.envelopeRef})` : ""}.`,
       type: "SYSTEM",
     });
@@ -920,14 +524,14 @@ export const handlers = [
   http.patch(
     "/api/workflow/requests/:id/quotations/:quotationId/draft",
     async ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      if (!actorHas(request, "QUOTATION_ENTER")) return forbidden();
       const body = (await request.json()) as DraftQuotationPayload;
       const req = workflowStore.find((r) => r.id === String(params.id));
       const quote = req?.quotations.find((q) => q.id === String(params.quotationId));
       if (!req || !quote) return HttpResponse.json({ status: 404 }, { status: 404 });
       const now = new Date().toISOString();
-      const actor = actorNameFromToken(token);
-      const sent = Boolean(body.sendToApplicant);
+      const actor = actorName(request);
+      const submitted = Boolean(body.submitForVerification);
       quote.supplierId = body.supplierId ?? quote.supplierId;
       quote.supplierName = body.supplierName;
       quote.specifications = body.specifications;
@@ -945,11 +549,11 @@ export const handlers = [
       quote.notes = body.notes;
       quote.enteredBy = actor;
       quote.enteredAt = now;
-      if (sent) {
-        quote.sentToApplicant = true;
-        quote.sentToApplicantAt = now;
-        quote.verificationStatus = "SENT_TO_APPLICANT";
-        req.status = "Draft - sent to applicant";
+      if (submitted) {
+        quote.submittedForVerification = true;
+        quote.submittedForVerificationAt = now;
+        quote.verificationStatus = "PENDING_VERIFICATION";
+        req.status = "Pending verification";
       } else {
         quote.verificationStatus = "DRAFT_UNVERIFIED";
         req.status = "Draft - unverified";
@@ -958,13 +562,10 @@ export const handlers = [
       req.comments.unshift({
         id: `c-${Date.now()}`,
         authorName: actor,
-        authorRole:
-          token === "mock-access-token-data-entry"
-            ? "Data Entry Operator"
-            : "Procurement Officer",
+        authorRole: actorRole(request),
         timestamp: now,
-        message: sent
-          ? `Updated draft quotation from ${body.supplierName} and sent to ${req.requesterName} for verification.`
+        message: submitted
+          ? `Updated draft quotation from ${body.supplierName} and submitted it for verification.`
           : `Updated draft quotation from ${body.supplierName}.`,
         type: "SYSTEM",
       });
@@ -973,29 +574,26 @@ export const handlers = [
   ),
 
   http.post(
-    "/api/workflow/requests/:id/quotations/:quotationId/send-to-applicant",
+    "/api/workflow/requests/:id/quotations/:quotationId/submit-for-verification",
     ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      if (!actorHas(request, "QUOTATION_ENTER")) return forbidden();
       const req = workflowStore.find((r) => r.id === String(params.id));
       const quote = req?.quotations.find((q) => q.id === String(params.quotationId));
       if (!req || !quote) return HttpResponse.json({ status: 404 }, { status: 404 });
       const now = new Date().toISOString();
-      const actor = actorNameFromToken(token);
-      quote.sentToApplicant = true;
-      quote.sentToApplicantAt = now;
-      quote.verificationStatus = "SENT_TO_APPLICANT";
+      const actor = actorName(request);
+      quote.submittedForVerification = true;
+      quote.submittedForVerificationAt = now;
+      quote.verificationStatus = "PENDING_VERIFICATION";
       if (req.phase < 4) req.phase = 4;
-      req.status = "Draft - sent to applicant";
+      req.status = "Pending verification";
       req.updatedAt = now;
       req.comments.unshift({
         id: `c-${Date.now()}`,
         authorName: actor,
-        authorRole:
-          token === "mock-access-token-data-entry"
-            ? "Data Entry Operator"
-            : "Procurement Officer",
+        authorRole: actorRole(request),
         timestamp: now,
-        message: `Draft quotation from ${quote.supplierName} sent to applicant ${req.requesterName} for side-by-side verification.`,
+        message: `Draft quotation from ${quote.supplierName} submitted to the Senior Assistant Bursar for verification.`,
         type: "SYSTEM",
       });
       return HttpResponse.json(req);
@@ -1005,13 +603,13 @@ export const handlers = [
   http.patch(
     "/api/workflow/requests/:id/quotations/:quotationId/verify",
     async ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      if (!actorHas(request, "QUOTATION_VERIFY")) return forbidden();
       const body = (await request.json()) as VerifyQuotationPayload;
       const req = workflowStore.find((r) => r.id === String(params.id));
       const quote = req?.quotations.find((q) => q.id === String(params.quotationId));
       if (!req || !quote) return HttpResponse.json({ status: 404 }, { status: 404 });
       const now = new Date().toISOString();
-      const actor = actorNameFromToken(token);
+      const actor = actorName(request);
       if (body.supplierName !== undefined) quote.supplierName = body.supplierName;
       if (body.specifications !== undefined) quote.specifications = body.specifications;
       if (body.unitPrice !== undefined) quote.unitPrice = body.unitPrice;
@@ -1034,16 +632,13 @@ export const handlers = [
       req.comments.unshift({
         id: `c-${Date.now()}`,
         authorName: actor,
-        authorRole:
-          token === "mock-access-token-applicant"
-            ? "Applicant"
-            : "Procurement Officer",
+        authorRole: actorRole(request),
         timestamp: now,
         message:
           body.verificationStatus === "VERIFIED"
             ? `Verified quotation from ${quote.supplierName} side-by-side against original scan.${body.note ? ` Note: ${body.note}` : ""}`
             : `Flagged discrepancy on quotation from ${quote.supplierName} and returned for correction.${body.note ? ` Reason: ${body.note}` : ""}`,
-        type: token === "mock-access-token-applicant" ? "TECHNICAL" : "SYSTEM",
+        type: "SYSTEM",
       });
       return HttpResponse.json(req);
     },
@@ -1052,7 +647,7 @@ export const handlers = [
   http.post(
     "/api/workflow/requests/:id/advance-evaluation",
     ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      if (!actorHas(request, "QUOTATION_VERIFY")) return forbidden();
       const req = workflowStore.find((r) => r.id === String(params.id));
       if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
       const now = new Date().toISOString();
@@ -1061,10 +656,10 @@ export const handlers = [
       req.updatedAt = now;
       req.comments.unshift({
         id: `c-${Date.now()}`,
-        authorName: actorNameFromToken(token),
-        authorRole: "Procurement Officer",
+        authorName: actorName(request),
+        authorRole: actorRole(request),
         timestamp: now,
-        message: "Verified quotations forwarded to Technical Evaluation Committee.",
+        message: "Verified quotations forwarded for technical evaluation.",
         type: "SYSTEM",
       });
       return HttpResponse.json(req);
@@ -1074,7 +669,6 @@ export const handlers = [
   http.post(
     "/api/workflow/requests/:id/quotations/:quotationId/evaluate",
     async ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
       const body = (await request.json()) as {
         specs: number;
         warranty: number;
@@ -1082,6 +676,8 @@ export const handlers = [
         compliance: number;
         recommended: boolean;
       };
+      if (!actorHas(request, "EVALUATION_TECHNICAL")) return forbidden();
+      if (body.recommended && !actorHas(request, "EVALUATION_SUBMIT")) return forbidden();
       const req = workflowStore.find((r) => r.id === String(params.id));
       const quote = req?.quotations.find((q) => q.id === String(params.quotationId));
       if (!req || !quote) return HttpResponse.json({ status: 404 }, { status: 404 });
@@ -1102,7 +698,7 @@ export const handlers = [
       quote.technicalScore = {
         ...body,
         total,
-        evaluatedBy: actorNameFromToken(token),
+        evaluatedBy: actorName(request),
         evaluatedAt: now,
       };
       if (body.recommended) {
@@ -1112,8 +708,8 @@ export const handlers = [
       req.updatedAt = now;
       req.comments.unshift({
         id: `c-${Date.now()}`,
-        authorName: actorNameFromToken(token),
-        authorRole: "Technical Evaluator",
+        authorName: actorName(request),
+        authorRole: actorRole(request),
         timestamp: now,
         message: `Scored ${quote.supplierName} (${total}/100)${body.recommended ? " and recommended for award." : "."}`,
         type: "TECHNICAL",
@@ -1125,7 +721,9 @@ export const handlers = [
   http.post(
     "/api/workflow/requests/:id/purchase-order",
     async ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+      if (!actorHas(request, "PO_PREPARE") || !actorHas(request, "PO_ISSUE")) {
+        return forbidden();
+      }
       const body = (await request.json()) as {
         supplierName: string;
         totalAmount: number;
@@ -1147,8 +745,8 @@ export const handlers = [
       req.updatedAt = now;
       req.comments.unshift({
         id: `c-${Date.now()}`,
-        authorName: actorNameFromToken(token),
-        authorRole: "Procurement Officer",
+        authorName: actorName(request),
+        authorRole: actorRole(request),
         timestamp: now,
         message: `Issued Purchase Order ${poNumber} to ${body.supplierName}.`,
         type: "SYSTEM",
@@ -1158,7 +756,7 @@ export const handlers = [
   ),
 
   http.post("/api/workflow/requests/:id/inspection", async ({ params, request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+    if (!actorHas(request, "INSPECTION_RECORD")) return forbidden();
     const body = (await request.json()) as Omit<
       DeliveryInspectionInfo,
       "inspectedAt" | "inspectorName"
@@ -1168,63 +766,68 @@ export const handlers = [
     const now = new Date().toISOString();
     req.deliveryInspection = {
       ...body,
-      inspectorName: actorNameFromToken(token),
+      inspectorName: actorName(request),
       inspectedAt: now,
     };
-    req.status = body.accepted ? "Awaiting Applicant Confirmation" : "Inspection Hold";
+    req.status = body.accepted ? "Awaiting Acceptance Report" : "Inspection Failed";
     req.updatedAt = now;
     req.comments.unshift({
       id: `c-${Date.now()}`,
-      authorName: actorNameFromToken(token),
-      authorRole: "Inspector",
+      authorName: actorName(request),
+      authorRole: actorRole(request),
       timestamp: now,
-      message: `Delivery inspection ${body.accepted ? "passed — awaiting applicant delivery confirmation" : "flagged"}: ${body.notes}`,
+      message: `Delivery inspection ${body.accepted ? "passed — awaiting the applicant's acceptance report" : "failed"}: ${body.notes}`,
       type: "SYSTEM",
     });
     return HttpResponse.json(req);
   }),
 
-  http.post(
-    "/api/workflow/requests/:id/confirm-delivery",
-    async ({ params, request }) => {
-      const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
-      const body = (await request.json()) as {
-        arrived: boolean;
-        notes?: string;
-      };
-      const req = workflowStore.find((r) => r.id === String(params.id));
-      if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
-      if (!body.arrived) {
-        return HttpResponse.json(
-          { status: 400, message: "Please tick delivery arrived to close the procurement." },
-          { status: 400 },
-        );
-      }
-      const now = new Date().toISOString();
-      const actor = actorNameFromToken(token);
-      req.deliveryReceipt = {
-        arrived: true,
-        confirmedBy: actor,
-        confirmedAt: now,
-        notes: body.notes?.trim() || undefined,
-      };
-      req.phase = 6;
-      req.status = "Closed";
-      req.updatedAt = now;
-      req.comments.unshift({
-        id: `c-${Date.now()}`,
-        authorName: actor,
-        authorRole: "Applicant",
-        timestamp: now,
-        message: `Confirmed that delivery has arrived. Procurement closed.${body.notes?.trim() ? ` Note: ${body.notes.trim()}` : ""}`,
-        type: "SYSTEM",
-      });
-      return HttpResponse.json(req);
-    },
-  ),
+  http.post("/api/workflow/requests/:id/acceptance", async ({ params, request }) => {
+    if (!actorHas(request, "ACCEPTANCE_SUBMIT")) return forbidden();
+    const body = (await request.json()) as {
+      acceptanceDate?: string;
+      notes?: string;
+    };
+    const req = workflowStore.find((r) => r.id === String(params.id));
+    if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
+    // Separation of duties, rule 6: acceptance only after a passed inspection.
+    if (!req.deliveryInspection?.accepted) {
+      return HttpResponse.json(
+        { status: 409, message: "An acceptance report needs a passed inspection." },
+        { status: 409 },
+      );
+    }
+    if (!body.acceptanceDate) {
+      return HttpResponse.json(
+        { status: 400, message: "Acceptance date is required." },
+        { status: 400 },
+      );
+    }
+    const now = new Date().toISOString();
+    const actor = actorName(request);
+    req.acceptanceReport = {
+      acceptanceDate: body.acceptanceDate,
+      submittedBy: actor,
+      submittedAt: now,
+      notes: body.notes?.trim() || undefined,
+    };
+    req.phase = 6;
+    req.status = "Accepted";
+    req.updatedAt = now;
+    req.comments.unshift({
+      id: `c-${Date.now()}`,
+      authorName: actor,
+      authorRole: actorRole(request),
+      timestamp: now,
+      message: `Submitted the acceptance report (accepted on ${body.acceptanceDate}).${body.notes?.trim() ? ` Note: ${body.notes.trim()}` : ""}`,
+      type: "SYSTEM",
+    });
+    return HttpResponse.json(req);
+  }),
 
   http.post("/api/workflow/requests/:id/comments", async ({ params, request }) => {
-    const token = request.headers.get("Authorization")?.replace(/^Bearer /, "");
+    // HOD and Dean have read-only access.
+    if (!canActOnWorkflow((p) => actorHas(request, p))) return forbidden();
     const body = (await request.json()) as {
       message: string;
       type: "COMMENT" | "TECHNICAL";
@@ -1234,11 +837,14 @@ export const handlers = [
     const now = new Date().toISOString();
     req.comments.unshift({
       id: `c-${Date.now()}`,
-      authorName: actorNameFromToken(token),
-      authorRole: body.type === "TECHNICAL" ? "Technical Reviewer" : "Staff",
+      authorName: actorName(request),
+      authorRole: actorRole(request),
       timestamp: now,
       message: body.message,
-      type: body.type,
+      type:
+        body.type === "TECHNICAL" && actorHas(request, "TECH_REVIEW_SUBMIT")
+          ? "TECHNICAL"
+          : "COMMENT",
     });
     req.updatedAt = now;
     return HttpResponse.json(req);

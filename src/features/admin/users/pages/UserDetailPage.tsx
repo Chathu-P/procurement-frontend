@@ -5,23 +5,14 @@ import {
   Box,
   Breadcrumbs,
   Button,
-  Checkbox,
   Chip,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
   Divider,
-  FormControlLabel,
   Grid,
-  IconButton,
-  InputAdornment,
   Link,
   MenuItem,
   Paper,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
@@ -29,27 +20,27 @@ import SaveOutlinedIcon from "@mui/icons-material/SaveOutlined";
 import LockResetOutlinedIcon from "@mui/icons-material/LockResetOutlined";
 import BlockOutlinedIcon from "@mui/icons-material/BlockOutlined";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
-import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
-import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
 import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../../../../shared/api/axiosClient";
 import { LoadingState } from "../../../../shared/components/LoadingState";
-import { PasswordStrengthIndicator } from "../../../../shared/components/PasswordStrengthIndicator";
 import { useToast } from "../../../../shared/context/useToast";
 import { useConfirm } from "../../../../shared/context/useConfirm";
 import { getInitials } from "../../../../shared/utils/formatters";
 import {
-  PERMISSION_CATALOG,
   ROLE_TEMPLATES,
+  ROLE_TEMPLATE_MAP,
+  getRoleLabel,
+  isRoleCode,
 } from "../../../../shared/utils/permissions";
-import type { PermissionCode } from "../../../../shared/types/auth";
+import type { PermissionCode, RoleCode } from "../../../../shared/types/auth";
+import { PermissionChecklist } from "../components/PermissionChecklist";
 import { useAuth } from "../../../auth/context/useAuth";
 import type { UserRecord } from "../types/user";
 
 export function UserDetailPage() {
   const { userId } = useParams();
   const navigate = useNavigate();
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
   const { showToast } = useToast();
   const { confirm } = useConfirm();
 
@@ -68,11 +59,14 @@ export function UserDetailPage() {
   const [department, setDepartment] = useState("Engineering");
   const [phone, setPhone] = useState("");
   const [permissions, setPermissions] = useState<PermissionCode[]>([]);
-  const [template, setTemplate] = useState("");
+  const [role, setRole] = useState<RoleCode | null>(null);
 
-  const [resetDialogOpen, setResetDialogOpen] = useState(false);
-  const [tempPassword, setTempPassword] = useState("");
-  const [showTempPassword, setShowTempPassword] = useState(false);
+  // Separation of duties, rule 9: administrators cannot change their own
+  // permissions or suspend their own account.
+  const isSelf = Boolean(user && userId === user.id);
+  const canEditAccess = canAssignPerms && !isSelf;
+  const canSuspendThis = canSuspend && !isSelf;
+
 
   const loadUser = useCallback(async () => {
     if (!userId) return;
@@ -87,6 +81,7 @@ export function UserDetailPage() {
       setDepartment(u.department);
       setPhone(u.phone);
       setPermissions(u.permissions);
+      setRole(u.role);
     } catch {
       setError("Unable to load user details.");
     } finally {
@@ -102,7 +97,9 @@ export function UserDetailPage() {
     if (!record) return;
     const ok = await confirm({
       title: "Save user changes?",
-      message: `Update profile details and assigned permissions for ${record.fullName}?`,
+      message: canEditAccess
+        ? `Update profile details, role and permissions for ${record.fullName}?`
+        : `Update profile details for ${record.fullName}?`,
       confirmLabel: "Save changes",
     });
     if (!ok) return;
@@ -111,15 +108,22 @@ export function UserDetailPage() {
       const response = await apiClient.patch<UserRecord>(
         `/admin/users/${record.id}`,
         {
-          fullName: fullName.trim(),
-          designation: designation.trim(),
-          department,
-          phone: phone.trim(),
-          permissions,
+          ...(canUpdate
+            ? {
+              fullName: fullName.trim(),
+              designation: designation.trim(),
+              department,
+              phone: phone.trim(),
+            }
+            : {}),
+          ...(canEditAccess ? { role, permissions } : {}),
         },
       );
       setRecord(response.data);
-      showToast("User profile and permissions updated", "success");
+      showToast(
+        canEditAccess ? "User profile, role and permissions updated" : "User profile updated",
+        "success",
+      );
     } catch {
       showToast("Failed to save user changes", "error");
     } finally {
@@ -161,25 +165,22 @@ export function UserDetailPage() {
   };
 
   const handleResetPassword = async () => {
-    if (!record || tempPassword.length < 12) return;
+    if (!record) return;
     const ok = await confirm({
-      title: "Reset user credentials?",
-      message: `Issue a new temporary password for ${record.fullName}? They will be required to change it at their next sign-in.`,
-      confirmLabel: "Confirm reset",
+      title: "Send password reset email?",
+      message: `Send a password reset link to ${record.email}? ${record.fullName} will choose a new password from the link.`,
+      confirmLabel: "Send reset email",
       confirmColor: "warning",
     });
     if (!ok) return;
     try {
       const response = await apiClient.post<UserRecord>(
         `/admin/users/${record.id}/reset-password`,
-        { temporaryPassword: tempPassword },
       );
       setRecord(response.data);
-      setResetDialogOpen(false);
-      setTempPassword("");
-      showToast("Temporary password reset. User must change it on next sign-in.", "success");
+      showToast(`Password reset email sent to ${record.email}`, "success");
     } catch {
-      showToast("Unable to reset temporary password", "error");
+      showToast("Unable to send the password reset email", "error");
     }
   };
 
@@ -201,10 +202,6 @@ export function UserDetailPage() {
     );
   }
 
-  const adminPerms = PERMISSION_CATALOG.filter((p) => p.category === "Administration");
-  const workflowPerms = PERMISSION_CATALOG.filter(
-    (p) => p.category === "Procurement Workflow",
-  );
 
   return (
     <Stack spacing={3}>
@@ -260,6 +257,7 @@ export function UserDetailPage() {
                   variant="outlined"
                   label={`Credentials: ${record.credentialStatus.replace("_", " ")}`}
                 />
+                <Chip size="small" color="primary" label={getRoleLabel(record.role)} />
               </Stack>
               <Typography variant="body2" color="text.secondary" mt={0.5}>
                 {record.email} · {record.employeeNumber}
@@ -272,12 +270,12 @@ export function UserDetailPage() {
               <Button
                 variant="outlined"
                 startIcon={<LockResetOutlinedIcon />}
-                onClick={() => setResetDialogOpen(true)}
+                onClick={() => void handleResetPassword()}
               >
-                Reset credentials
+                Send password reset
               </Button>
             )}
-            {canSuspend && (
+            {canSuspendThis && (
               <Button
                 variant="outlined"
                 color={record.status === "SUSPENDED" ? "success" : "warning"}
@@ -359,84 +357,54 @@ export function UserDetailPage() {
           mb={2}
         >
           <Box>
-            <Typography variant="h6">Direct permissions</Typography>
+            <Typography variant="h6">Role and permissions</Typography>
             <Typography variant="body2" color="text.secondary">
-              {permissions.length} permission{permissions.length === 1 ? "" : "s"} selected
+              {permissions.length} permission{permissions.length === 1 ? "" : "s"} selected.
+              Access comes from these permissions, not from the role.
             </Typography>
           </Box>
-          {canAssignPerms && (
-            <Stack direction="row" gap={1} alignItems="center">
-              <TextField
-                select
-                size="small"
-                label="Apply template"
-                value={template}
-                onChange={(e) => {
-                  const chosen = e.target.value;
-                  setTemplate(chosen);
-                  const found = ROLE_TEMPLATES.find((t) => t.name === chosen);
-                  if (found) setPermissions([...found.permissions]);
-                }}
-                sx={{ minWidth: 210 }}
-              >
-                {ROLE_TEMPLATES.map((t) => (
-                  <MenuItem key={t.name} value={t.name}>
-                    {t.name}
-                  </MenuItem>
-                ))}
-              </TextField>
+          <Stack direction="row" gap={1} alignItems="center">
+            <TextField
+              select
+              size="small"
+              label="Role"
+              value={role ?? ""}
+              disabled={!canEditAccess}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                if (!isRoleCode(chosen)) return;
+                setRole(chosen);
+                setPermissions([...ROLE_TEMPLATE_MAP[chosen].permissions]);
+              }}
+              sx={{ minWidth: 260 }}
+            >
+              {ROLE_TEMPLATES.map((t) => (
+                <MenuItem key={t.name} value={t.name}>
+                  {t.label}
+                </MenuItem>
+              ))}
+            </TextField>
+            {canEditAccess && (
               <Button size="small" onClick={() => setPermissions([])}>
                 Clear
               </Button>
-            </Stack>
-          )}
+            )}
+          </Stack>
         </Stack>
+
+        {isSelf && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            You cannot change your own role or permissions, or suspend your own account.
+          </Alert>
+        )}
 
         <Divider sx={{ mb: 2 }} />
 
-        <Typography variant="subtitle2" color="text.secondary" mb={1}>
-          Administration
-        </Typography>
-        <Grid container spacing={1} mb={2.5}>
-          {adminPerms.map((perm) => (
-            <Grid key={perm.code} size={{ xs: 12, sm: 6, md: 4 }}>
-              <Tooltip title={perm.description} arrow>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={permissions.includes(perm.code)}
-                      disabled={!canAssignPerms}
-                      onChange={() => togglePermission(perm.code)}
-                    />
-                  }
-                  label={perm.label}
-                />
-              </Tooltip>
-            </Grid>
-          ))}
-        </Grid>
-
-        <Typography variant="subtitle2" color="text.secondary" mb={1}>
-          Procurement workflow
-        </Typography>
-        <Grid container spacing={1}>
-          {workflowPerms.map((perm) => (
-            <Grid key={perm.code} size={{ xs: 12, sm: 6, md: 4 }}>
-              <Tooltip title={perm.description} arrow>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={permissions.includes(perm.code)}
-                      disabled={!canAssignPerms}
-                      onChange={() => togglePermission(perm.code)}
-                    />
-                  }
-                  label={perm.label}
-                />
-              </Tooltip>
-            </Grid>
-          ))}
-        </Grid>
+        <PermissionChecklist
+          selected={permissions}
+          onToggle={togglePermission}
+          disabled={!canEditAccess}
+        />
       </Paper>
 
       <Stack direction="row" justifyContent="space-between" alignItems="center">
@@ -447,7 +415,7 @@ export function UserDetailPage() {
         >
           Back to users
         </Button>
-        {(canUpdate || canAssignPerms) && (
+        {(canUpdate || canEditAccess) && (
           <Button
             variant="contained"
             startIcon={<SaveOutlinedIcon />}
@@ -459,60 +427,6 @@ export function UserDetailPage() {
         )}
       </Stack>
 
-      <Dialog
-        open={resetDialogOpen}
-        onClose={() => setResetDialogOpen(false)}
-        fullWidth
-        maxWidth="xs"
-      >
-        <DialogTitle>Reset temporary password</DialogTitle>
-        <DialogContent>
-          <Typography variant="body2" color="text.secondary" mb={2}>
-            Provide a temporary password for {record.fullName}. They will be prompted to
-            change it after signing in.
-          </Typography>
-          <TextField
-            label="New temporary password"
-            type={showTempPassword ? "text" : "password"}
-            fullWidth
-            value={tempPassword}
-            onChange={(e) => setTempPassword(e.target.value)}
-            slotProps={{
-              input: {
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <IconButton
-                      aria-label={
-                        showTempPassword ? "Hide password" : "Show password"
-                      }
-                      onClick={() => setShowTempPassword((v) => !v)}
-                      edge="end"
-                      size="small"
-                    >
-                      {showTempPassword ? (
-                        <VisibilityOffOutlinedIcon fontSize="small" />
-                      ) : (
-                        <VisibilityOutlinedIcon fontSize="small" />
-                      )}
-                    </IconButton>
-                  </InputAdornment>
-                ),
-              },
-            }}
-          />
-          <PasswordStrengthIndicator password={tempPassword} />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setResetDialogOpen(false)}>Cancel</Button>
-          <Button
-            variant="contained"
-            disabled={tempPassword.length < 12}
-            onClick={() => void handleResetPassword()}
-          >
-            Confirm reset
-          </Button>
-        </DialogActions>
-      </Dialog>
     </Stack>
   );
 }

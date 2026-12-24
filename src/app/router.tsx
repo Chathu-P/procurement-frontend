@@ -32,7 +32,14 @@ export const appRouter = createBrowserRouter([
         children: [
           { index: true, element: <DashboardPage /> },
           { path: "profile", element: <ProfilePage /> },
-          { path: "suppliers", element: <SuppliersPage /> },
+          {
+            path: "suppliers",
+            element: (
+              <RequirePermission permission="SUPPLIER_VIEW">
+                <SuppliersPage />
+              </RequirePermission>
+            ),
+          },
           { path: "workflow/:phase", element: <WorkflowPhasePage /> },
           {
             path: "admin/users",

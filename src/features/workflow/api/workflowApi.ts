@@ -4,6 +4,7 @@ import type {
   DeliveryInspectionInfo,
   DraftQuotationPayload,
   ProcurementRequest,
+  ReviewDecision,
   TechnicalScore,
   VerifyQuotationPayload,
 } from "../types/workflow";
@@ -23,17 +24,6 @@ export async function createProcurementRequest(
   return response.data;
 }
 
-export async function resubmitProcurementRequest(
-  id: string,
-  payload: CreateProcurementPayload,
-): Promise<ProcurementRequest> {
-  const response = await apiClient.put<ProcurementRequest>(
-    `/workflow/requests/${id}/resubmit`,
-    payload,
-  );
-  return response.data;
-}
-
 export async function verifyBudgetAvailability(
   id: string,
   payload: { budgetCode: string; available: boolean; note?: string },
@@ -47,7 +37,7 @@ export async function verifyBudgetAvailability(
 
 export async function submitReviewDecision(
   id: string,
-  payload: { decision: "APPROVE" | "RETURN" | "REJECT"; comment: string },
+  payload: { decision: ReviewDecision; comment: string },
 ): Promise<ProcurementRequest> {
   const response = await apiClient.post<ProcurementRequest>(
     `/workflow/requests/${id}/review`,
@@ -79,12 +69,12 @@ export async function updateQuotationDraft(
   return response.data;
 }
 
-export async function sendQuotationToApplicant(
+export async function submitQuotationForVerification(
   id: string,
   quotationId: string,
 ): Promise<ProcurementRequest> {
   const response = await apiClient.post<ProcurementRequest>(
-    `/workflow/requests/${id}/quotations/${quotationId}/send-to-applicant`,
+    `/workflow/requests/${id}/quotations/${quotationId}/submit-for-verification`,
   );
   return response.data;
 }
@@ -147,12 +137,12 @@ export async function submitDeliveryInspection(
   return response.data;
 }
 
-export async function confirmDeliveryArrived(
+export async function submitAcceptanceReport(
   id: string,
-  payload: { arrived: boolean; notes?: string },
+  payload: { acceptanceDate: string; notes?: string },
 ): Promise<ProcurementRequest> {
   const response = await apiClient.post<ProcurementRequest>(
-    `/workflow/requests/${id}/confirm-delivery`,
+    `/workflow/requests/${id}/acceptance`,
     payload,
   );
   return response.data;

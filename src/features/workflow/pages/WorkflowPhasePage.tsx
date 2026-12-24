@@ -26,16 +26,22 @@ import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link as RouterLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Navigate,
+  Link as RouterLink,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { EmptyState } from "../../../shared/components/EmptyState";
 import { LoadingState } from "../../../shared/components/LoadingState";
 import { useAuth } from "../../auth/context/useAuth";
 import { useToast } from "../../../shared/context/useToast";
 import { formatCurrency, formatDateOnly } from "../../../shared/utils/formatters";
+import { accessiblePhases } from "../../../shared/utils/workflowAccess";
 import {
   createProcurementRequest,
   getWorkflowRequests,
-  resubmitProcurementRequest,
 } from "../api/workflowApi";
 import type {
   CreateProcurementPayload,
@@ -46,12 +52,12 @@ import { CreateRequestDialog } from "../components/CreateRequestDialog";
 import { RequestDetailDrawer } from "../components/RequestDetailDrawer";
 
 const PHASES = [
-  { num: 1 as ProcurementPhaseNumber, name: "Request", summary: "Create, revise, and submit departmental procurement requests." },
-  { num: 2 as ProcurementPhaseNumber, name: "Review and approval", summary: "Verify budget availability and complete committee approvals." },
-  { num: 3 as ProcurementPhaseNumber, name: "Supplier quotations", summary: "Upload scanned postal quotations, manage supplier records, and enter manual drafts." },
-  { num: 4 as ProcurementPhaseNumber, name: "Verify and review", summary: "Send drafted quotations to the applicant and verify each field side-by-side against the scan." },
-  { num: 5 as ProcurementPhaseNumber, name: "Evaluate and decide", summary: "Score verified supplier bids and submit award recommendations." },
-  { num: 6 as ProcurementPhaseNumber, name: "Completion", summary: "Issue purchase orders, inspect deliveries, and let the applicant confirm arrival to close procurement." },
+  { num: 1 as ProcurementPhaseNumber, name: "Request", summary: "Create and submit procurement requests. A submitted request is locked; corrections after a recall are submitted as a new application." },
+  { num: 2 as ProcurementPhaseNumber, name: "Review and approval", summary: "Verify budget availability, record committee decisions, and recall requests that need changes." },
+  { num: 3 as ProcurementPhaseNumber, name: "Supplier quotations", summary: "Upload scanned postal quotations, manage supplier records, and enter quotation data." },
+  { num: 4 as ProcurementPhaseNumber, name: "Verify and review", summary: "Verify entered quotation data against the original document, and give technical comments on the quotations of own requests." },
+  { num: 5 as ProcurementPhaseNumber, name: "Evaluate and decide", summary: "Evaluate verified supplier bids and submit award recommendations." },
+  { num: 6 as ProcurementPhaseNumber, name: "Completion", summary: "Issue purchase orders, record the inspection of delivered goods, and submit the acceptance report." },
 ] as const;
 
 function statusColor(status: string): "success" | "warning" | "error" | "info" | "default" {
@@ -77,7 +83,10 @@ export function WorkflowPhasePage() {
   const [search, setSearch] = useState("");
   const [showAllPhases, setShowAllPhases] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingRequest, setEditingRequest] = useState<ProcurementRequest | null>(null);
+  // A recalled request whose details pre-fill a new application.
+  const [prefillFrom, setPrefillFrom] = useState<ProcurementRequest | null>(null);
+  const allowedPhases = useMemo(() => accessiblePhases(hasPermission), [hasPermission]);
+  const visiblePhases = PHASES.filter((p) => allowedPhases.includes(p.num));
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
 
   const { data: requests = [], isLoading, isError, refetch } = useQuery({
@@ -116,7 +125,9 @@ export function WorkflowPhasePage() {
   const filteredRequests = useMemo(() => {
     const q = search.trim().toLowerCase();
     return requests.filter((req) => {
-      const matchesPhase = showAllPhases || req.phase === activePhase.num;
+      const matchesPhase = showAllPhases
+        ? allowedPhases.includes(req.phase)
+        : req.phase === activePhase.num;
       const matchesSearch =
         !q ||
         req.reference.toLowerCase().includes(q) ||
@@ -125,25 +136,18 @@ export function WorkflowPhasePage() {
         req.requesterName.toLowerCase().includes(q);
       return matchesPhase && matchesSearch;
     });
-  }, [activePhase.num, requests, search, showAllPhases]);
+  }, [activePhase.num, allowedPhases, requests, search, showAllPhases]);
 
   const createMutation = useMutation({
     mutationFn: (payload: CreateProcurementPayload) =>
-      editingRequest
-        ? resubmitProcurementRequest(editingRequest.id, payload)
-        : createProcurementRequest(payload),
+      createProcurementRequest(payload),
     onSuccess: async (saved) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["workflow", "requests"] }),
         queryClient.invalidateQueries({ queryKey: ["dashboard", "overview"] }),
       ]);
-      showToast(
-        editingRequest
-          ? `${saved.reference} resubmitted for review`
-          : `${saved.reference} created and submitted`,
-        "success",
-      );
-      setEditingRequest(null);
+      showToast(`${saved.reference} created and submitted`, "success");
+      setPrefillFrom(null);
       setSelectedRequestId(saved.id);
     },
   });
@@ -156,6 +160,10 @@ export function WorkflowPhasePage() {
       setSearchParams(next, { replace: true });
     }
   };
+
+  if (!allowedPhases.includes(activePhase.num)) {
+    return <Navigate to="/403" replace />;
+  }
 
   return (
     <Box>
@@ -185,10 +193,7 @@ export function WorkflowPhasePage() {
           </Typography>
         </Box>
         <Stack direction="row" gap={1.5} flexWrap="wrap">
-          {(activePhase.num === 3 ||
-            activePhase.num === 4 ||
-            hasPermission("MOCK_SUPPLIER_MANAGE") ||
-            hasPermission("MOCK_QUOTATION_DRAFT_ENTRY")) && (
+          {hasPermission("SUPPLIER_VIEW") && (
             <Button
               variant="outlined"
               startIcon={<BusinessOutlinedIcon />}
@@ -197,12 +202,12 @@ export function WorkflowPhasePage() {
               Manage suppliers
             </Button>
           )}
-          {hasPermission("MOCK_REQUEST_CREATE") && (
+          {hasPermission("REQUEST_CREATE") && (
             <Button
               variant="contained"
               startIcon={<AddIcon />}
               onClick={() => {
-                setEditingRequest(null);
+                setPrefillFrom(null);
                 setDialogOpen(true);
               }}
             >
@@ -214,7 +219,7 @@ export function WorkflowPhasePage() {
 
       <Paper variant="outlined" sx={{ p: 1.5, mb: 2.5, overflowX: "auto" }}>
         <Stack direction="row" gap={1} minWidth="max-content">
-          {PHASES.map((p) => {
+          {visiblePhases.map((p) => {
             const isCurrent = p.num === activePhase.num && !showAllPhases;
             return (
               <Button
@@ -253,13 +258,13 @@ export function WorkflowPhasePage() {
 
       {(activePhase.num === 3 || activePhase.num === 4) && !showAllPhases && (
         <Alert severity="info" sx={{ mb: 2.5 }}>
-          <strong>Manual Postal Quotation Workflow (No AI/OCR):</strong> Data
-          Entry Operators open a request, upload the scanned PDF/image with
-          received date &amp; envelope reference, select or add supplier details,
-          key the draft figures, and click <strong>Send to applicant</strong>.
-          The applicant or procurement officer then opens the{" "}
-          <strong>Side-by-Side Verification Workspace</strong> to verify all 7
-          checklist fields against the original scan.
+          <strong>Manual Postal Quotation Workflow (No AI/OCR):</strong> The
+          Management Assistant opens a request, uploads the scanned PDF/image with
+          the received date &amp; envelope reference, selects or adds supplier
+          details, keys the draft figures, and clicks{" "}
+          <strong>Submit for verification</strong>. The Senior Assistant Bursar
+          then opens the <strong>Side-by-Side Verification Workspace</strong> to
+          verify all 7 checklist fields against the original scan.
         </Alert>
       )}
 
@@ -406,10 +411,10 @@ export function WorkflowPhasePage() {
         open={dialogOpen}
         onClose={() => {
           setDialogOpen(false);
-          setEditingRequest(null);
+          setPrefillFrom(null);
         }}
         defaultDepartment={user?.department || "Engineering"}
-        editingRequest={editingRequest}
+        prefillFrom={prefillFrom}
         onSubmit={async (payload) => {
           await createMutation.mutateAsync(payload);
         }}
@@ -418,8 +423,8 @@ export function WorkflowPhasePage() {
       <RequestDetailDrawer
         request={selectedRequest}
         onClose={handleCloseDrawer}
-        onEditReturned={(req) => {
-          setEditingRequest(req);
+        onStartNewApplication={(req) => {
+          setPrefillFrom(req);
           setDialogOpen(true);
         }}
       />

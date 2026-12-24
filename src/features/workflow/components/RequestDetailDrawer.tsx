@@ -3,7 +3,6 @@ import {
   Alert,
   Box,
   Button,
-  Checkbox,
   Chip,
   Divider,
   Drawer,
@@ -45,21 +44,23 @@ import {
   addSupplierQuotation,
   addWorkflowComment,
   advanceToEvaluation,
-  confirmDeliveryArrived,
   issuePurchaseOrder,
-  sendQuotationToApplicant,
+  submitAcceptanceReport,
   submitDeliveryInspection,
+  submitQuotationForVerification,
   submitReviewDecision,
   submitTechnicalEvaluation,
   updateQuotationDraft,
   verifyBudgetAvailability,
   verifyQuotationDraft,
 } from "../api/workflowApi";
+import { canActOnWorkflow } from "../../../shared/utils/workflowAccess";
 import { QuotationDraftDialog } from "./QuotationDraftDialog";
 import { QuotationVerificationDialog } from "./QuotationVerificationDialog";
 import type {
   DraftQuotationPayload,
   ProcurementRequest,
+  ReviewDecision,
   SupplierQuotation,
   VerifyQuotationPayload,
 } from "../types/workflow";
@@ -67,7 +68,8 @@ import type {
 interface RequestDetailDrawerProps {
   request: ProcurementRequest | null;
   onClose: () => void;
-  onEditReturned: (request: ProcurementRequest) => void;
+  /** Opens a new application pre-filled from a recalled request. */
+  onStartNewApplication: (request: ProcurementRequest) => void;
 }
 
 const PHASE_NAMES: Record<number, string> = {
@@ -82,7 +84,7 @@ const PHASE_NAMES: Record<number, string> = {
 export function RequestDetailDrawer({
   request,
   onClose,
-  onEditReturned,
+  onStartNewApplication,
 }: RequestDetailDrawerProps) {
   const { hasPermission } = useAuth();
   const { showToast } = useToast();
@@ -99,12 +101,13 @@ export function RequestDetailDrawer({
   const [editingQuotation, setEditingQuotation] = useState<SupplierQuotation | null>(null);
   const [verifyingQuotation, setVerifyingQuotation] = useState<SupplierQuotation | null>(null);
 
-  const canEnterDraft =
-    hasPermission("MOCK_QUOTATION_DRAFT_ENTRY") ||
-    hasPermission("MOCK_QUOTATION_MANAGE");
-  const canVerifyQuote =
-    hasPermission("MOCK_QUOTATION_VERIFY") ||
-    hasPermission("MOCK_TECHNICAL_COMMENT");
+  // The Management Assistant uploads scans and enters the data; the Senior
+  // Assistant Bursar verifies it (separation-of-duties rule 1).
+  const canAddDraft =
+    hasPermission("QUOTATION_UPLOAD") && hasPermission("QUOTATION_ENTER");
+  const canEnterDraft = hasPermission("QUOTATION_ENTER");
+  const canVerifyQuote = hasPermission("QUOTATION_VERIFY");
+  const canRecommend = hasPermission("EVALUATION_SUBMIT");
 
   // Technical evaluation scores state
   const [selectedQuoteId, setSelectedQuoteId] = useState("");
@@ -120,8 +123,10 @@ export function RequestDetailDrawer({
   const [conditionOk, setConditionOk] = useState(true);
   const [serialsVerified, setSerialsVerified] = useState(true);
   const [inspectionNotes, setInspectionNotes] = useState("");
-  const [deliveryArrivedChecked, setDeliveryArrivedChecked] = useState(false);
-  const [deliveryReceiptNotes, setDeliveryReceiptNotes] = useState("");
+  const [acceptanceDate, setAcceptanceDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [acceptanceNotes, setAcceptanceNotes] = useState("");
 
   useEffect(() => {
     if (!request) return;
@@ -131,8 +136,8 @@ export function RequestDetailDrawer({
     setDraftDialogOpen(false);
     setEditingQuotation(null);
     setVerifyingQuotation(null);
-    setDeliveryArrivedChecked(false);
-    setDeliveryReceiptNotes("");
+    setAcceptanceDate(new Date().toISOString().slice(0, 10));
+    setAcceptanceNotes("");
     setSelectedQuoteId(request.quotations[0]?.id ?? "");
     if (request.phase === 3 || request.phase === 4) setTab(1);
     else if (request.phase === 5) setTab(2);
@@ -157,7 +162,7 @@ export function RequestDetailDrawer({
   });
 
   const reviewMutation = useMutation({
-    mutationFn: (payload: { decision: "APPROVE" | "RETURN" | "REJECT"; comment: string }) =>
+    mutationFn: (payload: { decision: ReviewDecision; comment: string }) =>
       submitReviewDecision(request!.id, payload),
     onSuccess: async (_, vars) => {
       await invalidateAll();
@@ -165,8 +170,8 @@ export function RequestDetailDrawer({
       showToast(
         vars.decision === "APPROVE"
           ? "Request approved and moved to supplier quotations"
-          : vars.decision === "RETURN"
-            ? "Request returned to applicant for modification"
+          : vars.decision === "RECALL"
+            ? "Request recalled. The applicant must submit a new application."
             : "Request rejected",
         vars.decision === "APPROVE" ? "success" : "info",
       );
@@ -182,23 +187,20 @@ export function RequestDetailDrawer({
       await invalidateAll();
       setEditingQuotation(null);
       showToast(
-        vars.sendToApplicant
-          ? `Draft quotation sent to ${request!.requesterName} for verification`
-          : "Draft quotation saved (awaiting verification)",
+        vars.submitForVerification
+          ? "Draft quotation submitted for verification"
+          : "Draft quotation saved",
         "success",
       );
     },
   });
 
-  const sendToApplicantMutation = useMutation({
+  const submitForVerificationMutation = useMutation({
     mutationFn: (quotationId: string) =>
-      sendQuotationToApplicant(request!.id, quotationId),
+      submitQuotationForVerification(request!.id, quotationId),
     onSuccess: async () => {
       await invalidateAll();
-      showToast(
-        `Draft quotation sent to ${request!.requesterName} for verification`,
-        "success",
-      );
+      showToast("Draft quotation submitted for verification", "success");
     },
   });
 
@@ -212,7 +214,7 @@ export function RequestDetailDrawer({
       showToast(
         vars.payload.verificationStatus === "VERIFIED"
           ? "Quotation verified side-by-side"
-          : "Discrepancy flagged — returned to Data Entry Operator",
+          : "Discrepancy flagged — returned to the Management Assistant",
         vars.payload.verificationStatus === "VERIFIED" ? "success" : "warning",
       );
     },
@@ -233,7 +235,7 @@ export function RequestDetailDrawer({
         warranty: warrantyScore,
         delivery: deliveryScore,
         compliance: complianceScore,
-        recommended: recommendQuote,
+        recommended: canRecommend && recommendQuote,
       }),
     onSuccess: async () => {
       await invalidateAll();
@@ -268,17 +270,16 @@ export function RequestDetailDrawer({
     },
   });
 
-  const confirmArrivalMutation = useMutation({
+  const acceptanceMutation = useMutation({
     mutationFn: () =>
-      confirmDeliveryArrived(request!.id, {
-        arrived: deliveryArrivedChecked,
-        notes: deliveryReceiptNotes.trim() || undefined,
+      submitAcceptanceReport(request!.id, {
+        acceptanceDate,
+        notes: acceptanceNotes.trim() || undefined,
       }),
     onSuccess: async () => {
       await invalidateAll();
-      setDeliveryArrivedChecked(false);
-      setDeliveryReceiptNotes("");
-      showToast("Delivery confirmed — procurement is now closed", "success");
+      setAcceptanceNotes("");
+      showToast("Acceptance report submitted", "success");
     },
   });
 
@@ -286,7 +287,7 @@ export function RequestDetailDrawer({
     mutationFn: () =>
       addWorkflowComment(request!.id, {
         message: commentText.trim(),
-        type: hasPermission("MOCK_TECHNICAL_COMMENT") ? "TECHNICAL" : "COMMENT",
+        type: hasPermission("TECH_REVIEW_SUBMIT") ? "TECHNICAL" : "COMMENT",
       }),
     onSuccess: async () => {
       await invalidateAll();
@@ -351,10 +352,11 @@ export function RequestDetailDrawer({
                     size="small"
                     color={
                       request.status.includes("Approved") ||
-                      request.status === "Completed" ||
-                      request.status === "Closed"
+                      request.status === "Accepted"
                         ? "success"
-                        : request.status.includes("Returned")
+                        : request.status === "Recalled" ||
+                            request.status === "Rejected" ||
+                            request.status === "Inspection Failed"
                           ? "warning"
                           : "default"
                     }
@@ -472,26 +474,30 @@ export function RequestDetailDrawer({
                   </Paper>
                 </Box>
 
-                {request.phase === 1 &&
-                  request.status === "Returned for Modification" &&
-                  hasPermission("MOCK_REQUEST_CREATE") && (
-                    <Alert
-                      severity="warning"
-                      action={
+                {request.status === "Recalled" && (
+                  <Alert
+                    severity="warning"
+                    action={
+                      hasPermission("REQUEST_CREATE") ? (
                         <Button
                           color="inherit"
                           size="small"
-                          onClick={() => onEditReturned(request)}
+                          onClick={() => onStartNewApplication(request)}
                         >
-                          Edit & resubmit
+                          Start new application
                         </Button>
-                      }
-                    >
-                      This request was returned for modification. Update specifications and resubmit for review.
-                    </Alert>
-                  )}
+                      ) : undefined
+                    }
+                  >
+                    The Procurement Committee Chair recalled this request. It stays
+                    locked and cannot be edited or resubmitted; the corrections must be
+                    submitted as a new application with a new reference number.
+                  </Alert>
+                )}
 
-                {request.phase === 2 && hasPermission("MOCK_BUDGET_REVIEW") && (
+                {request.phase === 2 &&
+                  request.status !== "Rejected" &&
+                  hasPermission("BUDGET_CHECK") && (
                   <Paper variant="outlined" sx={{ p: 2 }}>
                     <Typography variant="subtitle2" fontWeight={700} mb={1}>
                       Budget availability check
@@ -528,8 +534,9 @@ export function RequestDetailDrawer({
                 )}
 
                 {request.phase === 2 &&
-                  (hasPermission("MOCK_REQUEST_REVIEW") ||
-                    hasPermission("MOCK_REQUEST_APPROVE")) && (
+                  request.status !== "Rejected" &&
+                  (hasPermission("COMMITTEE_DECIDE") ||
+                    hasPermission("REQUEST_RECALL")) && (
                     <Paper variant="outlined" sx={{ p: 2 }}>
                       <Typography variant="subtitle2" fontWeight={700} mb={1}>
                         Committee review decision
@@ -540,13 +547,13 @@ export function RequestDetailDrawer({
                         multiline
                         rows={2}
                         label="Review comment"
-                        placeholder="Add review notes or modification instructions..."
+                        placeholder="Add review notes, or the reason for a recall or rejection..."
                         value={reviewComment}
                         onChange={(e) => setReviewComment(e.target.value)}
                         sx={{ mb: 1.5 }}
                       />
                       <Stack direction="row" gap={1} flexWrap="wrap">
-                        {hasPermission("MOCK_REQUEST_APPROVE") && (
+                        {hasPermission("COMMITTEE_DECIDE") && (
                           <Button
                             variant="contained"
                             color="success"
@@ -569,26 +576,29 @@ export function RequestDetailDrawer({
                             Approve & advance
                           </Button>
                         )}
-                        <Button
-                          variant="outlined"
-                          color="warning"
-                          disabled={reviewMutation.isPending || !reviewComment.trim()}
-                          onClick={async () => {
-                            const ok = await confirm({
-                              title: "Return request for modification?",
-                              message: `Send ${request.reference} back to ${request.requesterName} for revision?`,
-                              confirmLabel: "Return request",
-                              confirmColor: "warning",
-                            });
-                            if (!ok) return;
-                            reviewMutation.mutate({
-                              decision: "RETURN",
-                              comment: reviewComment.trim(),
-                            });
-                          }}
-                        >
-                          Return for modification
-                        </Button>
+                        {hasPermission("REQUEST_RECALL") && (
+                          <Button
+                            variant="outlined"
+                            color="warning"
+                            disabled={reviewMutation.isPending || !reviewComment.trim()}
+                            onClick={async () => {
+                              const ok = await confirm({
+                                title: "Recall this request?",
+                                message: `Recall ${request.reference}? It stays locked and cannot be edited or resubmitted; ${request.requesterName} must submit the corrections as a new application.`,
+                                confirmLabel: "Recall request",
+                                confirmColor: "warning",
+                              });
+                              if (!ok) return;
+                              reviewMutation.mutate({
+                                decision: "RECALL",
+                                comment: reviewComment.trim(),
+                              });
+                            }}
+                          >
+                            Recall request
+                          </Button>
+                        )}
+                        {hasPermission("COMMITTEE_DECIDE") && (
                         <Button
                           variant="outlined"
                           color="error"
@@ -609,6 +619,7 @@ export function RequestDetailDrawer({
                         >
                           Reject
                         </Button>
+                        )}
                       </Stack>
                     </Paper>
                   )}
@@ -628,11 +639,11 @@ export function RequestDetailDrawer({
                       Supplier quotations (Manual Postal Intake)
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      Drafts entered from postal scans are sent to the applicant for side-by-side verification.
+                      Drafts entered from postal scans are submitted to the Senior Assistant Bursar for verification.
                     </Typography>
                   </Box>
                   <Stack direction="row" gap={1} flexWrap="wrap">
-                    {canEnterDraft && request.phase >= 3 && (
+                    {canAddDraft && request.phase >= 3 && (
                       <Button
                         size="small"
                         variant="contained"
@@ -645,7 +656,7 @@ export function RequestDetailDrawer({
                         Add draft quotation
                       </Button>
                     )}
-                    {hasPermission("MOCK_QUOTATION_VERIFY") &&
+                    {canVerifyQuote &&
                       (request.phase === 3 || request.phase === 4) &&
                       request.quotations.some(
                         (q) => q.verificationStatus === "VERIFIED",
@@ -658,7 +669,7 @@ export function RequestDetailDrawer({
                           onClick={async () => {
                             const ok = await confirm({
                               title: "Forward to technical evaluation?",
-                              message: `Move ${request.reference} to Phase 5 so the Technical Evaluation Committee can score verified quotations?`,
+                              message: `Move ${request.reference} to Phase 5 so the Technical Evaluator can evaluate the verified quotations?`,
                               confirmLabel: "Forward to evaluation",
                               confirmColor: "success",
                             });
@@ -675,15 +686,15 @@ export function RequestDetailDrawer({
                 {request.quotations.length === 0 ? (
                   <Alert severity="info">
                     No supplier quotations have been entered for this request yet.
-                    {canEnterDraft
+                    {canAddDraft
                       ? " Click 'Add draft quotation' to upload a scanned postal quotation and key the details."
                       : ""}
                   </Alert>
                 ) : (
                   request.quotations.map((quote) => {
                     const statusLabel =
-                      quote.verificationStatus === "SENT_TO_APPLICANT"
-                        ? "Sent to applicant"
+                      quote.verificationStatus === "PENDING_VERIFICATION"
+                        ? "Pending verification"
                         : quote.verificationStatus === "DRAFT_UNVERIFIED"
                           ? "Draft — needs verification"
                           : quote.verificationStatus === "DISCREPANCY_FLAGGED"
@@ -694,7 +705,7 @@ export function RequestDetailDrawer({
                         ? "success"
                         : quote.verificationStatus === "DISCREPANCY_FLAGGED"
                           ? "error"
-                          : quote.verificationStatus === "SENT_TO_APPLICANT"
+                          : quote.verificationStatus === "PENDING_VERIFICATION"
                             ? "info"
                             : "warning";
 
@@ -839,18 +850,18 @@ export function RequestDetailDrawer({
                                   size="small"
                                   variant="contained"
                                   startIcon={<SendIcon />}
-                                  disabled={sendToApplicantMutation.isPending}
+                                  disabled={submitForVerificationMutation.isPending}
                                   onClick={async () => {
                                     const ok = await confirm({
-                                      title: "Send draft quotation to applicant?",
-                                      message: `Send the draft quotation from ${quote.supplierName} to ${request.requesterName} for side-by-side verification?`,
-                                      confirmLabel: "Send to applicant",
+                                      title: "Submit draft quotation for verification?",
+                                      message: `Submit the draft quotation from ${quote.supplierName} so the Senior Assistant Bursar can verify it against the original document?`,
+                                      confirmLabel: "Submit for verification",
                                     });
                                     if (!ok) return;
-                                    sendToApplicantMutation.mutate(quote.id);
+                                    submitForVerificationMutation.mutate(quote.id);
                                   }}
                                 >
-                                  Send to applicant
+                                  Submit for verification
                                 </Button>
                               )}
                             {canVerifyQuote &&
@@ -944,8 +955,7 @@ export function RequestDetailDrawer({
                       </Stack>
                     </Paper>
 
-                    {(hasPermission("MOCK_TECHNICAL_EVALUATE") ||
-                      hasPermission("MOCK_EVALUATION_REVIEW")) &&
+                    {hasPermission("EVALUATION_TECHNICAL") &&
                       selectedQuoteId && (
                         <Paper variant="outlined" sx={{ p: 2 }}>
                           <Stack
@@ -1007,22 +1017,24 @@ export function RequestDetailDrawer({
                                 max={100}
                               />
                             </Box>
-                            <FormControlLabel
-                              control={
-                                <Switch
-                                  checked={recommendQuote}
-                                  onChange={(e) => setRecommendQuote(e.target.checked)}
-                                />
-                              }
-                              label="Recommend this supplier for Purchase Order award"
-                            />
+                            {canRecommend && (
+                              <FormControlLabel
+                                control={
+                                  <Switch
+                                    checked={recommendQuote}
+                                    onChange={(e) => setRecommendQuote(e.target.checked)}
+                                  />
+                                }
+                                label="Recommend this supplier for Purchase Order award"
+                              />
+                            )}
                             <Button
                               variant="contained"
                               disabled={evaluateMutation.isPending}
                               onClick={async () => {
                                 const ok = await confirm({
                                   title: "Submit technical evaluation?",
-                                  message: `Record weighted score (${weightedScore}/100)${recommendQuote ? " and recommend this supplier for award" : ""}?`,
+                                  message: `Record weighted score (${weightedScore}/100)${canRecommend && recommendQuote ? " and recommend this supplier for award" : ""}?`,
                                   confirmLabel: "Submit evaluation",
                                 });
                                 if (!ok) return;
@@ -1083,7 +1095,9 @@ export function RequestDetailDrawer({
                         </Typography>
                       </Grid>
                     </Grid>
-                  ) : hasPermission("MOCK_PURCHASE_ORDER_MANAGE") && awardedQuote ? (
+                  ) : hasPermission("PO_PREPARE") &&
+                    hasPermission("PO_ISSUE") &&
+                    awardedQuote ? (
                     <Stack spacing={1.5}>
                       <Alert severity="info">
                         Ready to issue PO to <strong>{awardedQuote.supplierName}</strong> for{" "}
@@ -1127,7 +1141,7 @@ export function RequestDetailDrawer({
                   <Stack direction="row" alignItems="center" gap={1} mb={1.5}>
                     <LocalShippingOutlinedIcon color="primary" />
                     <Typography variant="subtitle1" fontWeight={700}>
-                      Delivery Inspection
+                      Delivery inspection
                     </Typography>
                   </Stack>
                   {request.deliveryInspection ? (
@@ -1135,7 +1149,7 @@ export function RequestDetailDrawer({
                       Inspected by {request.deliveryInspection.inspectorName} —{" "}
                       {request.deliveryInspection.notes}
                     </Alert>
-                  ) : request.purchaseOrder && hasPermission("MOCK_DELIVERY_INSPECT") ? (
+                  ) : request.purchaseOrder && hasPermission("INSPECTION_RECORD") ? (
                     <Stack spacing={1}>
                       <FormControlLabel
                         control={
@@ -1178,12 +1192,12 @@ export function RequestDetailDrawer({
                         disabled={inspectMutation.isPending}
                         onClick={async () => {
                           const ok = await confirm({
-                            title: "Complete delivery inspection?",
+                            title: "Record inspection result?",
                             message:
                               qtyMatch && conditionOk && serialsVerified
-                                ? "Record passing inspection and notify the applicant to confirm delivery arrival?"
-                                : "One or more inspection checks are unchecked. Flag this delivery on inspection hold?",
-                            confirmLabel: "Submit inspection",
+                                ? "Record a passed inspection so the applicant can submit the acceptance report?"
+                                : "One or more inspection checks are unticked. Record a failed inspection?",
+                            confirmLabel: "Record result",
                             confirmColor:
                               qtyMatch && conditionOk && serialsVerified
                                 ? "success"
@@ -1193,7 +1207,7 @@ export function RequestDetailDrawer({
                           inspectMutation.mutate();
                         }}
                       >
-                        Complete delivery inspection
+                        Record inspection result
                       </Button>
                     </Stack>
                   ) : (
@@ -1205,74 +1219,76 @@ export function RequestDetailDrawer({
 
                 <Paper variant="outlined" sx={{ p: 2 }}>
                   <Stack direction="row" alignItems="center" gap={1} mb={1.5}>
-                    <TaskAltOutlinedIcon color={request.deliveryReceipt?.arrived ? "success" : "primary"} />
+                    <TaskAltOutlinedIcon color={request.acceptanceReport ? "success" : "primary"} />
                     <Typography variant="subtitle1" fontWeight={700}>
-                      Applicant Delivery Confirmation &amp; Closure
+                      Acceptance report
                     </Typography>
                   </Stack>
-                  {request.deliveryReceipt?.arrived ? (
+                  {request.acceptanceReport ? (
                     <Alert severity="success">
-                      <strong>Procurement Closed:</strong> Delivery arrival confirmed by{" "}
-                      {request.deliveryReceipt.confirmedBy} on{" "}
-                      {formatDateTime(request.deliveryReceipt.confirmedAt)}.
-                      {request.deliveryReceipt.notes
-                        ? ` Remarks: ${request.deliveryReceipt.notes}`
+                      <strong>Accepted on {formatDateOnly(request.acceptanceReport.acceptanceDate)}.</strong>{" "}
+                      Acceptance report submitted by {request.acceptanceReport.submittedBy} on{" "}
+                      {formatDateTime(request.acceptanceReport.submittedAt)}.
+                      {request.acceptanceReport.notes
+                        ? ` Remarks: ${request.acceptanceReport.notes}`
                         : ""}
                     </Alert>
-                  ) : request.purchaseOrder && hasPermission("MOCK_REQUEST_CREATE") ? (
+                  ) : request.deliveryInspection && !request.deliveryInspection.accepted ? (
+                    <Alert severity="warning">
+                      The inspection failed, so an acceptance report cannot be submitted.
+                    </Alert>
+                  ) : request.deliveryInspection?.accepted && hasPermission("ACCEPTANCE_SUBMIT") ? (
                     <Stack spacing={1.5}>
                       <Typography variant="body2" color="text.secondary">
-                        Once the ordered items have arrived at your department, tick the
-                        box below to close this procurement.
+                        The delivered goods passed inspection. Submit the acceptance report
+                        and record the acceptance date.
                       </Typography>
-                      <FormControlLabel
-                        control={
-                          <Checkbox
-                            color="success"
-                            checked={deliveryArrivedChecked}
-                            onChange={(e) => setDeliveryArrivedChecked(e.target.checked)}
-                          />
-                        }
-                        label="I confirm that the delivery has arrived"
+                      <TextField
+                        size="small"
+                        type="date"
+                        label="Acceptance date"
+                        value={acceptanceDate}
+                        onChange={(e) => setAcceptanceDate(e.target.value)}
+                        slotProps={{ inputLabel: { shrink: true } }}
                       />
                       <TextField
                         size="small"
-                        label="Arrival remarks (optional)"
+                        label="Remarks (optional)"
                         placeholder="e.g., Received in full at Engineering Lab..."
                         multiline
                         rows={2}
-                        value={deliveryReceiptNotes}
-                        onChange={(e) => setDeliveryReceiptNotes(e.target.value)}
+                        value={acceptanceNotes}
+                        onChange={(e) => setAcceptanceNotes(e.target.value)}
                       />
                       <Button
                         variant="contained"
                         color="success"
                         startIcon={<TaskAltOutlinedIcon />}
-                        disabled={!deliveryArrivedChecked || confirmArrivalMutation.isPending}
+                        disabled={!acceptanceDate || acceptanceMutation.isPending}
                         onClick={async () => {
                           const ok = await confirm({
-                            title: "Confirm delivery & close procurement?",
-                            message: `Confirm that all items for ${request.reference} have arrived and mark this procurement as Closed?`,
-                            confirmLabel: "Close procurement",
+                            title: "Submit acceptance report?",
+                            message: `Submit the acceptance report for ${request.reference} with acceptance date ${acceptanceDate}?`,
+                            confirmLabel: "Submit acceptance report",
                             confirmColor: "success",
                           });
                           if (!ok) return;
-                          confirmArrivalMutation.mutate();
+                          acceptanceMutation.mutate();
                         }}
                       >
-                        {confirmArrivalMutation.isPending
-                          ? "Closing procurement..."
-                          : "Confirm Arrival & Close Procurement"}
+                        {acceptanceMutation.isPending
+                          ? "Submitting..."
+                          : "Submit acceptance report"}
                       </Button>
                     </Stack>
-                  ) : request.purchaseOrder ? (
+                  ) : request.deliveryInspection?.accepted ? (
                     <Alert severity="info">
-                      Awaiting applicant (<strong>{request.requesterName}</strong>) to tick{" "}
-                      <strong>Delivery has arrived</strong> to close this procurement.
+                      Awaiting the acceptance report from the applicant (
+                      <strong>{request.requesterName}</strong>).
                     </Alert>
                   ) : (
                     <Typography variant="body2" color="text.secondary">
-                      Applicant delivery confirmation becomes available once a Purchase Order is issued.
+                      The acceptance report becomes available after a passed inspection.
                     </Typography>
                   )}
                 </Paper>
@@ -1281,9 +1297,12 @@ export function RequestDetailDrawer({
 
             {tab === 4 && (
               <Stack spacing={2}>
+                {canActOnWorkflow(hasPermission) && (
                 <Paper variant="outlined" sx={{ p: 2 }}>
                   <Typography variant="subtitle2" fontWeight={700} mb={1}>
-                    Post a comment or technical note
+                    {hasPermission("TECH_REVIEW_SUBMIT")
+                      ? "Post a technical comment"
+                      : "Post a comment"}
                   </Typography>
                   <Stack direction="row" gap={1}>
                     <TextField
@@ -1303,6 +1322,7 @@ export function RequestDetailDrawer({
                     </Button>
                   </Stack>
                 </Paper>
+                )}
 
                 <Divider />
 

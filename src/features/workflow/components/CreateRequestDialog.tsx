@@ -38,7 +38,11 @@ interface CreateRequestDialogProps {
   onClose: () => void;
   onSubmit: (payload: CreateProcurementPayload) => Promise<void>;
   defaultDepartment?: string;
-  editingRequest?: ProcurementRequest | null;
+  /**
+   * A recalled request to copy into a new application. The recalled request
+   * itself stays locked; this always creates a new request with a new reference.
+   */
+  prefillFrom?: ProcurementRequest | null;
 }
 
 const emptyItem = (): DraftLineItem => ({
@@ -54,7 +58,7 @@ export function CreateRequestDialog({
   onClose,
   onSubmit,
   defaultDepartment = "Engineering",
-  editingRequest,
+  prefillFrom,
 }: CreateRequestDialogProps) {
   const { confirm } = useConfirm();
   const [title, setTitle] = useState("");
@@ -69,17 +73,17 @@ export function CreateRequestDialog({
   useEffect(() => {
     if (!open) return;
     setError("");
-    if (editingRequest) {
-      setTitle(editingRequest.title);
-      setDepartment(editingRequest.department);
-      setBudgetCode(editingRequest.budgetCode ?? "");
+    if (prefillFrom) {
+      setTitle(prefillFrom.title);
+      setDepartment(prefillFrom.department);
+      setBudgetCode(prefillFrom.budgetCode ?? "");
       setDeadline(
-        editingRequest.deadline ? editingRequest.deadline.slice(0, 10) : "",
+        prefillFrom.deadline ? prefillFrom.deadline.slice(0, 10) : "",
       );
-      setJustification(editingRequest.justification);
+      setJustification(prefillFrom.justification);
       setItems(
-        editingRequest.items.length
-          ? editingRequest.items.map((item) => ({
+        prefillFrom.items.length
+          ? prefillFrom.items.map((item) => ({
             description: item.description,
             quantity: item.quantity,
             unit: item.unit,
@@ -96,7 +100,7 @@ export function CreateRequestDialog({
       setJustification("");
       setItems([emptyItem()]);
     }
-  }, [defaultDepartment, editingRequest, open]);
+  }, [defaultDepartment, prefillFrom, open]);
 
   const estimatedTotal = useMemo(
     () =>
@@ -134,13 +138,9 @@ export function CreateRequestDialog({
       return;
     }
     const ok = await confirm({
-      title: editingRequest
-        ? `Resubmit ${editingRequest.reference}?`
-        : "Submit procurement request?",
-      message: editingRequest
-        ? `Resubmit "${title.trim()}" (${formatCurrency(estimatedTotal)}) for committee review?`
-        : `Submit "${title.trim()}" (${formatCurrency(estimatedTotal)}) for review and budget verification?`,
-      confirmLabel: editingRequest ? "Resubmit request" : "Submit request",
+      title: "Submit procurement request?",
+      message: `Submit "${title.trim()}" (${formatCurrency(estimatedTotal)}) for review and budget verification? Once submitted, the request is locked and cannot be edited.`,
+      confirmLabel: "Submit request",
     });
     if (!ok) return;
     setError("");
@@ -170,8 +170,8 @@ export function CreateRequestDialog({
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
       <DialogTitle>
-        {editingRequest
-          ? `Edit & resubmit ${editingRequest.reference}`
+        {prefillFrom
+          ? `New application (corrections to ${prefillFrom.reference})`
           : "New procurement request"}
       </DialogTitle>
       <Box component="form" onSubmit={handleSubmit} noValidate>
@@ -360,11 +360,7 @@ export function CreateRequestDialog({
             Cancel
           </Button>
           <Button type="submit" variant="contained" disabled={submitting}>
-            {submitting
-              ? "Submitting..."
-              : editingRequest
-                ? "Resubmit for review"
-                : "Submit request"}
+            {submitting ? "Submitting..." : "Submit request"}
           </Button>
         </DialogActions>
       </Box>

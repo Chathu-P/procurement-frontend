@@ -203,7 +203,7 @@ function DraftDialogBody({
     showToast("Loaded sample ABC Technologies quotation values", "info");
   };
 
-  const submitDraft = async (sendToApplicant: boolean) => {
+  const submitDraft = async (submitForVerification: boolean) => {
     if (!supplierName.trim()) {
       setError("Select a supplier or click 'Add new supplier' to register one.");
       return;
@@ -225,18 +225,18 @@ function DraftDialogBody({
     }
 
     const ok = await confirm({
-      title: sendToApplicant
-        ? "Save & send draft to applicant?"
+      title: submitForVerification
+        ? "Save & submit draft for verification?"
         : "Save draft quotation?",
-      message: sendToApplicant
-        ? `Save quotation from ${supplierName.trim()} (${formatCurrency(total)}) and send it to ${request.requesterName} for side-by-side verification?`
+      message: submitForVerification
+        ? `Save quotation from ${supplierName.trim()} (${formatCurrency(total)}) and submit it so the Senior Assistant Bursar can verify it against the original document?`
         : `Save quotation from ${supplierName.trim()} (${formatCurrency(total)}) as an unverified draft?`,
-      confirmLabel: sendToApplicant ? "Save & send" : "Save draft",
+      confirmLabel: submitForVerification ? "Save & submit" : "Save draft",
     });
     if (!ok) return;
 
     setError("");
-    setSubmittingMode(sendToApplicant ? "send" : "draft");
+    setSubmittingMode(submitForVerification ? "send" : "draft");
     try {
       await onSubmit({
         supplierId: supplierId || undefined,
@@ -254,7 +254,7 @@ function DraftDialogBody({
         documentType: documentType || undefined,
         documentUrl: documentUrl || undefined,
         notes: notes.trim() || undefined,
-        sendToApplicant,
+        submitForVerification,
       });
       onClose();
     } catch {
@@ -465,8 +465,8 @@ function DraftDialogBody({
               2. Structured Quotation Data (Manual Draft)
             </Typography>
             <Typography variant="caption" color="text.secondary" display="block" mb={2}>
-              Enter every value shown on the scanned document so the applicant and
-              procurement officer can verify each field side-by-side.
+              Enter every value shown on the scanned document so the Senior Assistant
+              Bursar can verify each field side-by-side.
             </Typography>
 
             <Grid container spacing={2.5}>
@@ -641,7 +641,7 @@ function DraftDialogBody({
 
               <Grid size={{ xs: 12 }}>
                 <TextField
-                  label="Data entry remarks / envelope notes"
+                  label="Entry remarks / envelope notes"
                   multiline
                   rows={2}
                   fullWidth
@@ -674,8 +674,8 @@ function DraftDialogBody({
           onClick={() => void submitDraft(true)}
         >
           {submittingMode === "send"
-            ? "Sending..."
-            : "Save & Send to Applicant"}
+            ? "Submitting..."
+            : "Save & Submit for Verification"}
         </Button>
       </DialogActions>
 

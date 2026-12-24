@@ -5,23 +5,26 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { AuthContext } from "../features/auth/context/authContextInstance";
 import { DashboardPage } from "../features/dashboard/pages/DashboardPage";
 import { getDashboardOverview } from "../features/dashboard/api/dashboardApi";
-import {
-  adminDashboardFixture,
-  applicantDashboardFixture,
-  emptyDashboardFixture,
-} from "../mocks/data/dashboardFixtures";
+import { buildDashboardOverview } from "../mocks/data/dashboardBuilder";
+import { createSeedAccounts } from "../mocks/data/userFixtures";
+import { initialWorkflowRequests } from "../mocks/data/workflowFixtures";
 import type { DashboardOverview } from "../features/dashboard/types/dashboard";
 import type { PermissionCode } from "../shared/types/auth";
+import { ROLE_TEMPLATE_MAP } from "../shared/utils/permissions";
 
 vi.mock("../features/dashboard/api/dashboardApi", () => ({
   getDashboardOverview: vi.fn(),
 }));
 
-const applicantPermissions: PermissionCode[] = [
-  "MOCK_REQUEST_VIEW",
-  "MOCK_REQUEST_CREATE",
-  "MOCK_TECHNICAL_COMMENT",
-];
+function dashboardFor(email: string): DashboardOverview {
+  const account = createSeedAccounts().find((a) => a.record.email === email)!;
+  return buildDashboardOverview(account.record, initialWorkflowRequests, 11);
+}
+
+const applicantPermissions = ROLE_TEMPLATE_MAP.APPLICANT.permissions;
+const applicantDashboardFixture = dashboardFor("applicant.kavindi@university.edu");
+const adminDashboardFixture = dashboardFor("aisha.perera@university.edu");
+const emptyDashboardFixture = dashboardFor("empty.dashboard@university.edu");
 
 function LocationText() {
   const location = useLocation();
@@ -45,11 +48,9 @@ function renderDashboard(
             fullName: fixture.user.fullName,
             email: "test@university.edu",
             permissions,
-            mustChangePassword: false,
           },
           login: () => undefined,
           logout: () => undefined,
-          clearMustChangePassword: () => undefined,
           hasPermission: (permission) => permissions.includes(permission),
         }}
       >
@@ -72,8 +73,16 @@ test("shows only applicant data and permission-authorized actions", () => {
   expect(
     screen.getByRole("heading", { name: /Kavindi Jayawardena/ }),
   ).toBeInTheDocument();
-  expect(screen.getByText("Laboratory equipment renewal")).toBeInTheDocument();
-  expect(screen.getByText("Add technical comments")).toBeInTheDocument();
+  expect(screen.getByText("Submit acceptance report")).toBeInTheDocument();
+  expect(
+    screen.getAllByText("Give technical comments on quotations").length,
+  ).toBeGreaterThan(0);
+  expect(
+    screen.getByText("Submit the corrections as a new application"),
+  ).toBeInTheDocument();
+  // Actions of other roles are not offered to the applicant.
+  expect(screen.queryByText("Verify quotation data")).not.toBeInTheDocument();
+  expect(screen.queryByText("Verify budget availability")).not.toBeInTheDocument();
   expect(screen.queryByText("Create user")).not.toBeInTheDocument();
   expect(screen.queryByText(/select supplier/i)).not.toBeInTheDocument();
 });
@@ -114,7 +123,6 @@ test("shows loading while dashboard data is pending", () => {
           user: null,
           login: () => undefined,
           logout: () => undefined,
-          clearMustChangePassword: () => undefined,
           hasPermission: () => false,
         }}
       >
@@ -141,7 +149,6 @@ test("shows an error state when dashboard data cannot be retrieved", async () =>
           user: null,
           login: () => undefined,
           logout: () => undefined,
-          clearMustChangePassword: () => undefined,
           hasPermission: () => false,
         }}
       >

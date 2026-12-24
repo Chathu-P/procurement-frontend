@@ -5,7 +5,6 @@ export interface AuthContextValue {
   user: AuthUser | null
   login: (response: LoginResponse) => void
   logout: () => void
-  clearMustChangePassword: () => void
   hasPermission: (permission: PermissionCode) => boolean
 }
 

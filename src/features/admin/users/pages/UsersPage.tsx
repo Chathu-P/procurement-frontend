@@ -28,6 +28,7 @@ import ClearIcon from "@mui/icons-material/Clear";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
 import { apiClient } from "../../../../shared/api/axiosClient";
+import { getRoleLabel } from "../../../../shared/utils/permissions";
 import { LoadingState } from "../../../../shared/components/LoadingState";
 import { EmptyState } from "../../../../shared/components/EmptyState";
 import { getInitials } from "../../../../shared/utils/formatters";
@@ -247,6 +248,7 @@ export function UsersPage() {
                 </TableCell>
                 <TableCell>Email</TableCell>
                 <TableCell>Department</TableCell>
+                <TableCell>Role</TableCell>
                 <TableCell>Permissions</TableCell>
                 <TableCell>Status</TableCell>
                 <TableCell align="right">Details</TableCell>
@@ -285,6 +287,7 @@ export function UsersPage() {
                   </TableCell>
                   <TableCell>{user.email}</TableCell>
                   <TableCell>{user.department}</TableCell>
+                  <TableCell>{getRoleLabel(user.role)}</TableCell>
                   <TableCell>
                     <Chip
                       size="small"
