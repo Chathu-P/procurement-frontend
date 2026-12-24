@@ -1,4 +1,4 @@
-import type { PermissionCode } from '../../../../shared/types/auth'
+import type { PermissionCode, RoleCode } from '../../../../shared/types/auth'
 
 export interface UserRecord {
   id: string
@@ -8,6 +8,8 @@ export interface UserRecord {
   designation: string
   department: string
   phone: string
+  /** Role label (users.role_id). Access comes from `permissions`, not from the role. */
+  role: RoleCode | null
   status: 'ACTIVE' | 'SUSPENDED' | 'SETUP_PENDING'
   permissions: PermissionCode[]
   credentialStatus: 'SETUP_PENDING' | 'ACTIVE' | 'EXPIRED'

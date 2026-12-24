@@ -65,8 +65,9 @@ export function RoleTemplatesPage() {
             Role templates
           </Typography>
           <Typography color="text.secondary" variant="body2" mt={0.5}>
-            Templates are read-only examples for pre-selecting permissions. They are
-            not assigned or saved to users.
+            A role is a template. Each user stores one role, and choosing it pre-fills
+            these permissions, which can still be adjusted. Access always comes from the
+            user&apos;s own permissions, never from the role.
           </Typography>
         </Box>
         <TextField
@@ -118,9 +119,10 @@ export function RoleTemplatesPage() {
                     mb={0.5}
                   >
                     <Box>
-                      <Typography variant="h6">{role.name}</Typography>
+                      <Typography variant="h6">{role.label}</Typography>
                       <Typography variant="caption" color="text.secondary">
-                        {role.label}
+                        {role.name} · Workflow phases:{" "}
+                        {role.phases.length === 6 ? "All" : role.phases.join(", ")}
                       </Typography>
                     </Box>
                     <Chip
@@ -161,7 +163,7 @@ export function RoleTemplatesPage() {
                         )
                       }
                     >
-                      Use template for new user
+                      Create user with this role
                     </Button>
                   </Box>
                 )}

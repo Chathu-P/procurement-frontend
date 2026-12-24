@@ -21,7 +21,7 @@ import { useAuth } from "../context/useAuth";
 import { ChangePasswordForm } from "../components/ChangePasswordForm";
 import { useToast } from "../../../shared/context/useToast";
 import { getInitials } from "../../../shared/utils/formatters";
-import { PERMISSION_MAP } from "../../../shared/utils/permissions";
+import { PERMISSION_MAP, getRoleLabel } from "../../../shared/utils/permissions";
 
 export function ProfilePage() {
   const { user } = useAuth();
@@ -59,6 +59,7 @@ export function ProfilePage() {
     { label: "Full name", value: user.fullName },
     { label: "Institutional email", value: user.email, copyable: true },
     { label: "Employee number", value: user.employeeNumber, copyable: true },
+    { label: "Role", value: getRoleLabel(user.role) },
     { label: "Designation", value: user.designation },
     { label: "Department", value: user.department },
     { label: "Phone", value: user.phone },
@@ -97,6 +98,7 @@ export function ProfilePage() {
               {user.fullName}
             </Typography>
             <Stack direction="row" gap={1} flexWrap="wrap" mt={0.5}>
+              {user.role && <Chip size="small" label={getRoleLabel(user.role)} color="primary" />}
               {user.designation && <Chip size="small" label={user.designation} color="primary" variant="outlined" />}
               {user.department && <Chip size="small" label={user.department} variant="outlined" />}
             </Stack>

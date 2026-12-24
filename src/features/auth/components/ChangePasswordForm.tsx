@@ -14,7 +14,6 @@ import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 import { apiClient } from "../../../shared/api/axiosClient";
 import { PasswordStrengthIndicator } from "../../../shared/components/PasswordStrengthIndicator";
-import { useAuth } from "../context/useAuth";
 import { useToast } from "../../../shared/context/useToast";
 import { useConfirm } from "../../../shared/context/useConfirm";
 
@@ -31,17 +30,12 @@ const changePasswordSchema = z
 
 type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 
-interface ChangePasswordFormProps {
-  onSuccess?: () => void;
-}
-
-export function ChangePasswordForm({ onSuccess }: ChangePasswordFormProps) {
+export function ChangePasswordForm() {
   const [serverError, setServerError] = useState("");
   const [success, setSuccess] = useState(false);
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const { clearMustChangePassword } = useAuth();
   const { showToast } = useToast();
   const { confirm } = useConfirm();
   const {
@@ -73,10 +67,8 @@ export function ChangePasswordForm({ onSuccess }: ChangePasswordFormProps) {
         newPassword: nextPassword,
       });
       reset();
-      clearMustChangePassword();
       setSuccess(true);
       showToast("Your password has been updated.", "success");
-      onSuccess?.();
     } catch {
       setServerError(
         "Unable to update your password. Check your current password and try again.",

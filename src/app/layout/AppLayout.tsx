@@ -50,21 +50,21 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../features/auth/context/useAuth";
 import { useDashboard } from "../../features/dashboard/hooks/useDashboard";
 import { strings } from "../../shared/i18n/strings";
-import { PasswordChangePrompt } from "../../features/auth/components/PasswordChangePrompt";
 import { useThemeMode } from "../../shared/context/useThemeMode";
 import { useConfirm } from "../../shared/context/useConfirm";
 import { getInitials } from "../../shared/utils/formatters";
 import { CommandPalette } from "../components/CommandPalette";
+import { canAccessPhase } from "../../shared/utils/workflowAccess";
 
 const drawerWidth = 288;
 
 const workflowPhases = [
-  { label: "1 · Request", path: "/workflow/1", icon: DescriptionOutlinedIcon },
-  { label: "2 · Review and approval", path: "/workflow/2", icon: FactCheckOutlinedIcon },
-  { label: "3 · Supplier quotations", path: "/workflow/3", icon: StorefrontOutlinedIcon },
-  { label: "4 · Verify and review", path: "/workflow/4", icon: VerifiedOutlinedIcon },
-  { label: "5 · Evaluate and decide", path: "/workflow/5", icon: AssessmentOutlinedIcon },
-  { label: "6 · Completion", path: "/workflow/6", icon: LocalShippingOutlinedIcon },
+  { phase: 1, label: "1 · Request", path: "/workflow/1", icon: DescriptionOutlinedIcon },
+  { phase: 2, label: "2 · Review and approval", path: "/workflow/2", icon: FactCheckOutlinedIcon },
+  { phase: 3, label: "3 · Supplier quotations", path: "/workflow/3", icon: StorefrontOutlinedIcon },
+  { phase: 4, label: "4 · Verify and review", path: "/workflow/4", icon: VerifiedOutlinedIcon },
+  { phase: 5, label: "5 · Evaluate and decide", path: "/workflow/5", icon: AssessmentOutlinedIcon },
+  { phase: 6, label: "6 · Completion", path: "/workflow/6", icon: LocalShippingOutlinedIcon },
 ] as const;
 
 export function AppLayout() {
@@ -80,6 +80,9 @@ export function AppLayout() {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout, hasPermission } = useAuth();
+  const visibleWorkflowPhases = workflowPhases.filter((p) =>
+    canAccessPhase(hasPermission, p.phase),
+  );
   const { mode, toggleMode } = useThemeMode();
   const { confirm } = useConfirm();
   const { data: dashboard } = useDashboard();
@@ -219,6 +222,7 @@ export function AppLayout() {
         </Box>
       )}
 
+      {visibleWorkflowPhases.length > 0 && (
       <Box mt={3}>
         <Typography
           variant="caption"
@@ -228,7 +232,7 @@ export function AppLayout() {
           PROCUREMENT WORKFLOW
         </Typography>
         <List dense sx={{ mt: 0.5 }} disablePadding>
-          {workflowPhases.map((phase) => {
+          {visibleWorkflowPhases.map((phase) => {
             const PhaseIcon = phase.icon;
             const active = isSelected(phase.path);
             return (
@@ -260,11 +264,9 @@ export function AppLayout() {
           })}
         </List>
       </Box>
+      )}
 
-      {(hasPermission("MOCK_SUPPLIER_MANAGE") ||
-        hasPermission("MOCK_QUOTATION_DRAFT_ENTRY") ||
-        hasPermission("MOCK_QUOTATION_VIEW") ||
-        hasPermission("MOCK_REQUEST_VIEW")) && (
+      {hasPermission("SUPPLIER_VIEW") && (
         <Box mt={3}>
           <Typography
             variant="caption"
@@ -671,7 +673,6 @@ export function AppLayout() {
       </Popover>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
-      <PasswordChangePrompt />
     </Box>
   );
 }

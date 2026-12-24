@@ -1,8 +1,15 @@
 export type ProcurementPhaseNumber = 1 | 2 | 3 | 4 | 5 | 6;
 
+/**
+ * Committee decisions on a submitted request. APPROVE and REJECT need
+ * COMMITTEE_DECIDE; RECALL needs REQUEST_RECALL. A recalled request stays
+ * locked and the applicant submits corrections as a new application.
+ */
+export type ReviewDecision = "APPROVE" | "REJECT" | "RECALL";
+
 export type QuotationVerificationStatus =
   | "DRAFT_UNVERIFIED"
-  | "SENT_TO_APPLICANT"
+  | "PENDING_VERIFICATION"
   | "VERIFIED"
   | "DISCREPANCY_FLAGGED";
 
@@ -69,8 +76,9 @@ export interface SupplierQuotation {
   documentUrl?: string;
   enteredBy?: string;
   enteredAt?: string;
-  sentToApplicant?: boolean;
-  sentToApplicantAt?: string;
+  /** Entered by the Management Assistant and handed to the Senior Assistant Bursar for verification. */
+  submittedForVerification?: boolean;
+  submittedForVerificationAt?: string;
   verificationStatus: QuotationVerificationStatus;
   fieldVerifications?: FieldVerificationMap;
   verifiedBy?: string;
@@ -96,7 +104,7 @@ export interface DraftQuotationPayload {
   documentType?: string;
   documentUrl?: string;
   notes?: string;
-  sendToApplicant?: boolean;
+  submitForVerification?: boolean;
 }
 
 export interface VerifyQuotationPayload {
@@ -130,10 +138,11 @@ export interface DeliveryInspectionInfo {
   accepted: boolean;
 }
 
-export interface DeliveryReceiptInfo {
-  arrived: boolean;
-  confirmedBy: string;
-  confirmedAt: string;
+/** Submitted by the applicant after a passed inspection (ACCEPTANCE_SUBMIT). */
+export interface AcceptanceReportInfo {
+  acceptanceDate: string;
+  submittedBy: string;
+  submittedAt: string;
   notes?: string;
 }
 
@@ -165,7 +174,7 @@ export interface ProcurementRequest {
   quotations: SupplierQuotation[];
   purchaseOrder?: PurchaseOrderInfo;
   deliveryInspection?: DeliveryInspectionInfo;
-  deliveryReceipt?: DeliveryReceiptInfo;
+  acceptanceReport?: AcceptanceReportInfo;
   comments: WorkflowComment[];
 }
 

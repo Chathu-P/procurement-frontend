@@ -38,10 +38,7 @@ export function SuppliersPage() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
-  const canManage =
-    hasPermission("MOCK_SUPPLIER_MANAGE") ||
-    hasPermission("MOCK_QUOTATION_DRAFT_ENTRY") ||
-    hasPermission("MOCK_QUOTATION_MANAGE");
+  const canManage = hasPermission("SUPPLIER_MANAGE");
 
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");

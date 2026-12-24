@@ -10,25 +10,21 @@ cp .env.example .env
 npm run dev
 ```
 
-Use the demo password `University!2026` with one of these seeded accounts:
+Use the demo password `University!2026` with one of these seeded accounts (one per role):
 
-Examples:
-
-- `aisha.perera@university.edu` - administrator with user creation and permission assignment access
-- `nimal.fernando@university.edu` - user-view-only account for access-control testing
-- `applicant.kavindi@university.edu` - request and technical-comment actions
-- `committee.saman@university.edu` - review, budget-check, and approval actions
-- `procurement.chamara@university.edu` - quotation verification and completion actions
-- `dataentry.kasun@university.edu` - supplier directory, postal quotation upload, manual draft entry, and send-to-applicant actions
-- `evaluator.nadeesha@university.edu` - technical evaluation actions
+- `aisha.perera@university.edu` - System Administrator (all permissions except `AUDIT_VIEW`)
+- `pcchair.saman@university.edu` - Procurement Committee Chair (committee review, decisions, recall)
+- `sab.chamara@university.edu` - Senior Assistant Bursar (budget check, suppliers, RFQs, quotation verification, PO)
+- `ma.kasun@university.edu` - Management Assistant (quotation upload/entry, submit for verification)
+- `evaluator.nadeesha@university.edu` - Technical Evaluator (technical evaluation, inspection)
+- `applicant.kavindi@university.edu` - Applicant (Requester) (own requests, technical comments, acceptance report)
+- `hod.nimal@university.edu` - Head of Department (read-only department view)
+- `dean.lalith@university.edu` - Dean (read-only faculty view; placeholder demo name)
 - `empty.dashboard@university.edu` - dashboard empty state
 - `locked@university.edu` - locked-account mock error
-- `force-change@university.edu` - forced password change without admin permissions
 
-Only the administrator has both `USER_CREATE` and `PERMISSION_ASSIGN`. User creation is hidden and blocked unless both permissions are present.
-The `MOCK_*` workflow permission codes only support frontend demonstration and are not the finalized backend permission catalogue.
-Administrators enter a temporary password when creating a user; mock-created accounts are held in memory only and are flagged to change that password after login. The user can skip the prompt and update it later from their profile. No user role is stored or displayed; profile permissions are the direct permissions returned for that account.
-The create-user request sends `initialPassword` and `mustChangePassword: true`; the production backend must hash the password, enforce the first-login flag, and never return the password in responses.
+Roles and permissions follow the "Roles and Permissions Matrix - Proposal" (Draft v0.1). Each user stores one role (`role`: `SYSTEM_ADMIN`, `PC_CHAIR`, `SAB`, `MA`, `TECH_EVALUATOR`, `APPLICANT`, `HOD`, `DEAN`) that is shown in the UI, but access is decided only by the user's permission codes. Choosing a role in the admin screens pre-fills that role's permissions, which stay adjustable. Only the administrator has both `USER_CREATE` and `PERMISSION_ASSIGN`, and user creation is hidden and blocked unless both are present. Admins cannot change their own permissions or suspend themselves. Separation-of-duties rules other than these are expected to be enforced by the backend.
+Administrators do not set a password when creating a user. The create-user request sends only the user details, `role` and `permissionIds`. The backend creates a single-use setup token and emails the user a link to `/set-password#token=<token>`, where they choose their own password. Until then the account stays `SETUP_PENDING`. An admin password reset works the same way: `POST /admin/users/{id}/reset-password` has no body, and the backend emails a `/reset-password#token=<token>` link. In mock mode, created accounts are held in memory and cannot sign in, because no setup email is sent. A reset on a seeded demo account keeps its demo password so the account stays usable. The profile shows the stored role and the direct permissions returned for that account.
 
 ## Scripts
 

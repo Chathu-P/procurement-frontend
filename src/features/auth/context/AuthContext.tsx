@@ -12,7 +12,6 @@ interface AuthContextValue {
   user: AuthUser | null;
   login: (response: LoginResponse) => void;
   logout: () => void;
-  clearMustChangePassword: () => void;
   hasPermission: (permission: PermissionCode) => boolean;
 }
 
@@ -32,11 +31,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         queryClient.clear();
         setAccessToken(null);
         setUser(null);
-      },
-      clearMustChangePassword: () => {
-        setUser((current) =>
-          current ? { ...current, mustChangePassword: false } : null,
-        );
       },
       hasPermission: (permission) =>
         Boolean(user?.permissions.includes(permission)),

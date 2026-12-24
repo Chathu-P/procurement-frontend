@@ -230,11 +230,11 @@ function VerificationBody({
       title:
         status === "VERIFIED"
           ? "Complete quotation verification?"
-          : "Flag discrepancy & return to Data Entry?",
+          : "Flag discrepancy & return to the Management Assistant?",
       message:
         status === "VERIFIED"
           ? `Mark quotation from ${supplierName.trim()} (${formatCurrency(Number(totalPrice))}) as verified?`
-          : `Flag discrepancies on ${supplierName.trim()} and return it to the Data Entry Operator for correction?`,
+          : `Flag discrepancies on ${supplierName.trim()} and return it to the Management Assistant for correction?`,
       confirmLabel:
         status === "VERIFIED" ? "Complete verification" : "Flag & return",
       confirmColor: status === "VERIFIED" ? "success" : "error",
@@ -569,12 +569,12 @@ function VerificationBody({
               <Divider />
 
               <TextField
-                label="Overall verification / applicant technical note"
+                label="Overall verification note"
                 multiline
                 rows={2}
                 fullWidth
                 disabled={readOnly}
-                placeholder="Summarize verification outcome or notes for Data Entry Operator / Evaluation Committee..."
+                placeholder="Summarize the verification outcome or notes for the Management Assistant / Technical Evaluator..."
                 value={overallNote}
                 onChange={(e) => setOverallNote(e.target.value)}
               />
@@ -605,7 +605,7 @@ function VerificationBody({
               disabled={submitting}
               onClick={() => void handleSave("DISCREPANCY_FLAGGED")}
             >
-              Flag &amp; Return to Data Entry
+              Flag &amp; Return to Management Assistant
             </Button>
             <Button
               variant="contained"
