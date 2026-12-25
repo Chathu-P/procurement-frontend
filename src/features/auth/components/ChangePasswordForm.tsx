@@ -9,10 +9,13 @@ import {
 } from "@mui/material";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
 import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
+import { isAxiosError } from "axios";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
+import { useNavigate } from "react-router-dom";
 import { z } from "zod";
-import { apiClient } from "../../../shared/api/axiosClient";
+import { changePassword } from "../api/authService";
+import { useAuth } from "../context/useAuth";
 import { PasswordStrengthIndicator } from "../../../shared/components/PasswordStrengthIndicator";
 import { useToast } from "../../../shared/context/useToast";
 import { useConfirm } from "../../../shared/context/useConfirm";
@@ -23,6 +26,10 @@ const changePasswordSchema = z
     newPassword: z.string().min(12, "Password must be at least 12 characters"),
     confirmPassword: z.string().min(1, "Confirm your new password"),
   })
+  .refine((value) => value.newPassword !== value.currentPassword, {
+    path: ["newPassword"],
+    message: "New password must be different from your current password",
+  })
   .refine((value) => value.newPassword === value.confirmPassword, {
     path: ["confirmPassword"],
     message: "Passwords do not match",
@@ -30,14 +37,20 @@ const changePasswordSchema = z
 
 type ChangePasswordValues = z.infer<typeof changePasswordSchema>;
 
-export function ChangePasswordForm() {
+interface ChangePasswordFormProps {
+  onSuccess?: () => void;
+}
+
+export function ChangePasswordForm({ onSuccess }: ChangePasswordFormProps = {}) {
   const [serverError, setServerError] = useState("");
-  const [success, setSuccess] = useState(false);
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [currentReadOnly, setCurrentReadOnly] = useState(true);
   const { showToast } = useToast();
   const { confirm } = useConfirm();
+  const { logout } = useAuth();
+  const navigate = useNavigate();
   const {
     register,
     handleSubmit,
@@ -60,19 +73,21 @@ export function ChangePasswordForm() {
     });
     if (!ok) return;
     setServerError("");
-    setSuccess(false);
     try {
-      await apiClient.post("/auth/change-password", {
-        currentPassword,
-        newPassword: nextPassword,
-      });
+      await changePassword(currentPassword, nextPassword);
       reset();
-      setSuccess(true);
-      showToast("Your password has been updated.", "success");
-    } catch {
-      setServerError(
-        "Unable to update your password. Check your current password and try again.",
-      );
+      onSuccess?.();
+      await logout();
+      showToast("Password updated. Please sign in with your new password.", "success");
+      navigate("/login", { replace: true });
+    } catch (err) {
+      if (isAxiosError<{ message?: string }>(err) && err.response?.data?.message) {
+        setServerError(err.response.data.message);
+      } else {
+        setServerError(
+          "Unable to update your password. Check your current password and try again.",
+        );
+      }
     }
   };
 
@@ -81,20 +96,22 @@ export function ChangePasswordForm() {
       component="form"
       onSubmit={handleSubmit(submit)}
       noValidate
+      autoComplete="off"
       spacing={2}
     >
       {serverError && <Alert severity="error">{serverError}</Alert>}
-      {success && (
-        <Alert severity="success">Your password has been updated.</Alert>
-      )}
       <TextField
         {...register("currentPassword")}
         label="Current password"
         type={showCurrent ? "text" : "password"}
-        autoComplete="current-password"
+        autoComplete="new-password"
         error={Boolean(errors.currentPassword)}
         helperText={errors.currentPassword?.message}
         slotProps={{
+          htmlInput: {
+            readOnly: currentReadOnly,
+            onFocus: () => setCurrentReadOnly(false),
+          },
           input: {
             endAdornment: (
               <InputAdornment position="end">

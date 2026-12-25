@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useState, type MouseEvent } from "react";
 import {
   AppBar,
   Avatar,
@@ -32,7 +32,6 @@ import PeopleIcon from "@mui/icons-material/People";
 import PolicyIcon from "@mui/icons-material/Policy";
 import LogoutIcon from "@mui/icons-material/Logout";
 import AccountCircleIcon from "@mui/icons-material/AccountCircle";
-import SearchIcon from "@mui/icons-material/Search";
 import NotificationsNoneIcon from "@mui/icons-material/NotificationsNone";
 import DarkModeOutlinedIcon from "@mui/icons-material/DarkModeOutlined";
 import LightModeOutlinedIcon from "@mui/icons-material/LightModeOutlined";
@@ -52,8 +51,8 @@ import { useDashboard } from "../../features/dashboard/hooks/useDashboard";
 import { strings } from "../../shared/i18n/strings";
 import { useThemeMode } from "../../shared/context/useThemeMode";
 import { useConfirm } from "../../shared/context/useConfirm";
+import { useToast } from "../../shared/context/useToast";
 import { getInitials } from "../../shared/utils/formatters";
-import { CommandPalette } from "../components/CommandPalette";
 import { canAccessPhase } from "../../shared/utils/workflowAccess";
 
 const drawerWidth = 288;
@@ -73,7 +72,6 @@ export function AppLayout() {
   const hideHeader = useScrollTrigger({ threshold: 40 });
   const [desktopOpen, setDesktopOpen] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [accountMenuAnchor, setAccountMenuAnchor] = useState<HTMLElement | null>(null);
   const [notifAnchor, setNotifAnchor] = useState<HTMLElement | null>(null);
 
@@ -85,22 +83,12 @@ export function AppLayout() {
   );
   const { mode, toggleMode } = useThemeMode();
   const { confirm } = useConfirm();
+  const { showToast } = useToast();
   const { data: dashboard } = useDashboard();
 
   const pendingNotifications = (dashboard?.pendingActions ?? []).filter((a) =>
     hasPermission(a.requiredPermission),
   );
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setPaletteOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
 
   const navigateTo = (path: string) => {
     navigate(path);
@@ -302,46 +290,6 @@ export function AppLayout() {
           </List>
         </Box>
       )}
-
-      <Box sx={{ mt: "auto", pt: 2 }}>
-        <Divider sx={{ mb: 1.5 }} />
-        <Box
-          onClick={() => setPaletteOpen(true)}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              setPaletteOpen(true);
-            }
-          }}
-          sx={{
-            p: 1.25,
-            borderRadius: "6px",
-            border: 1,
-            borderColor: "divider",
-            bgcolor: "action.hover",
-            cursor: "pointer",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            "&:hover": { borderColor: "primary.main" },
-          }}
-        >
-          <Stack direction="row" alignItems="center" gap={1}>
-            <SearchIcon fontSize="small" color="action" />
-            <Typography variant="caption" color="text.secondary" fontWeight={500}>
-              Quick search
-            </Typography>
-          </Stack>
-          <Chip
-            label="Ctrl+K"
-            size="small"
-            variant="outlined"
-            sx={{ height: 20, fontSize: "0.68rem" }}
-          />
-        </Box>
-      </Box>
     </Box>
   );
 
@@ -418,29 +366,6 @@ export function AppLayout() {
           </Stack>
 
           <Box sx={{ flexGrow: 1 }} />
-
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<SearchIcon fontSize="small" />}
-            onClick={() => setPaletteOpen(true)}
-            aria-label="Open quick command palette"
-            sx={{
-              display: { xs: "none", sm: "inline-flex" },
-              color: "text.secondary",
-              borderColor: "divider",
-              bgcolor: "background.default",
-              px: 1.5,
-              gap: 1,
-            }}
-          >
-            <span>Quick jump</span>
-            <Chip
-              label="Ctrl+K"
-              size="small"
-              sx={{ height: 20, fontSize: "0.68rem" }}
-            />
-          </Button>
 
           <Tooltip title={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
             <IconButton
@@ -604,7 +529,8 @@ export function AppLayout() {
               confirmColor: "error",
             });
             if (!ok) return;
-            logout();
+            await logout();
+            showToast("You have been signed out.", "info");
             navigate("/login");
           }}
         >
@@ -671,8 +597,6 @@ export function AppLayout() {
           </List>
         )}
       </Popover>
-
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </Box>
   );
 }

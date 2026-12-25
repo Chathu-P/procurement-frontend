@@ -3,8 +3,9 @@ import type { AuthUser, LoginResponse, PermissionCode } from '../../../shared/ty
 
 export interface AuthContextValue {
   user: AuthUser | null
+  isInitializing: boolean
   login: (response: LoginResponse) => void
-  logout: () => void
+  logout: () => Promise<void>
   hasPermission: (permission: PermissionCode) => boolean
 }
 

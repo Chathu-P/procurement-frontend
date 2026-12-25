@@ -1,11 +1,5 @@
 import { http, HttpResponse } from "msw";
-import type {
-  AuthUser,
-  LoginResponse,
-  PermissionCode,
-  RoleCode,
-} from "../shared/types/auth";
-import type { UserRecord } from "../features/admin/users/types/user";
+import type { PermissionCode } from "../shared/types/auth";
 import type {
   CreateSupplierPayload,
   SupplierRecord,
@@ -19,7 +13,7 @@ import type {
   SupplierQuotation,
   VerifyQuotationPayload,
 } from "../features/workflow/types/workflow";
-import { getRoleLabel, isRoleCode } from "../shared/utils/permissions";
+import { getRoleLabel } from "../shared/utils/permissions";
 import { canActOnWorkflow } from "../shared/utils/workflowAccess";
 import { buildDashboardOverview, visibleRequests } from "./data/dashboardBuilder";
 import { initialSuppliers } from "./data/supplierFixtures";
@@ -29,17 +23,6 @@ import { createSeedAccounts, type SeedAccount } from "./data/userFixtures";
 interface MockAccount extends SeedAccount {
   /** Seeded demo accounts keep their password on an admin reset so the demo stays usable. */
   seeded: boolean;
-}
-
-interface CreateUserBody {
-  fullName?: string;
-  email?: string;
-  employeeNumber?: string;
-  designation?: string;
-  department?: string;
-  phone?: string;
-  role?: RoleCode | null;
-  permissionIds?: PermissionCode[];
 }
 
 const accounts: MockAccount[] = createSeedAccounts().map((account) => ({
@@ -54,9 +37,40 @@ function tokenOf(request: Request): string | undefined {
   return request.headers.get("Authorization")?.replace(/^Bearer /, "");
 }
 
+function decodeJwtClaims(token: string): { sub?: string; email?: string } | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    return JSON.parse(atob(base64)) as { sub?: string; email?: string };
+  } catch {
+    return null;
+  }
+}
+
 function accountFromRequest(request: Request): MockAccount | undefined {
   const token = tokenOf(request);
-  return token ? accounts.find((a) => a.accessToken === token) : undefined;
+  if (!token) return undefined;
+  const matched = accounts.find((a) => a.accessToken === token);
+  if (matched) return matched;
+
+  // Support real backend JWTs for mocked endpoints while only login uses the real backend.
+  const claims = decodeJwtClaims(token);
+  if (!claims?.email) return undefined;
+  const email = claims.email.toLowerCase();
+  const byEmail = accounts.find((a) => a.record.email.toLowerCase() === email);
+  if (byEmail) return byEmail;
+
+  const fallback = accounts[0];
+  return {
+    ...fallback,
+    accessToken: token,
+    record: {
+      ...fallback.record,
+      id: claims.sub ?? fallback.record.id,
+      email,
+    },
+  };
 }
 
 function actorName(request: Request): string {
@@ -75,52 +89,7 @@ function forbidden(message = "You do not have permission to perform this action.
   return HttpResponse.json({ status: 403, message }, { status: 403 });
 }
 
-function toAuthUser(record: UserRecord): AuthUser {
-  return {
-    id: record.id,
-    fullName: record.fullName,
-    email: record.email,
-    employeeNumber: record.employeeNumber,
-    designation: record.designation,
-    department: record.department,
-    phone: record.phone,
-    role: record.role,
-    permissions: [...record.permissions],
-  };
-}
-
 export const handlers = [
-  http.post("/api/auth/login", async ({ request }) => {
-    const body = (await request.json()) as {
-      email?: string;
-      password?: string;
-    };
-    const email = body.email?.trim().toLowerCase();
-    if (email === "locked@university.edu") {
-      return HttpResponse.json(
-        { status: 423, message: "This account is locked." },
-        { status: 423 },
-      );
-    }
-    const account = accounts.find((a) => a.record.email === email);
-    if (
-      !account ||
-      account.password === null ||
-      account.record.status !== "ACTIVE" ||
-      body.password !== account.password
-    ) {
-      return HttpResponse.json(
-        { status: 401, message: "Authentication failed." },
-        { status: 401 },
-      );
-    }
-    const response: LoginResponse = {
-      accessToken: account.accessToken,
-      user: toAuthUser(account.record),
-    };
-    return HttpResponse.json(response);
-  }),
-
   http.get("/api/dashboard/overview", ({ request }) => {
     const account = accountFromRequest(request);
     if (!account) {
@@ -133,184 +102,6 @@ export const handlers = [
       buildDashboardOverview(account.record, workflowStore, accounts.length),
     );
   }),
-
-  http.get("/api/admin/users", ({ request }) => {
-    if (!actorHas(request, "USER_VIEW")) return forbidden();
-    const url = new URL(request.url);
-    const search = url.searchParams.get("search")?.toLowerCase() ?? "";
-    const status = url.searchParams.get("status") ?? "";
-    const department = url.searchParams.get("department") ?? "";
-    const users = accounts
-      .map((a) => a.record)
-      .filter(
-        (user) =>
-          (!search ||
-            `${user.fullName} ${user.email} ${user.employeeNumber}`
-              .toLowerCase()
-              .includes(search)) &&
-          (!status || user.status === status) &&
-          (!department || user.department === department),
-      );
-    return HttpResponse.json({
-      content: users,
-      totalElements: users.length,
-      totalPages: 1,
-      number: 0,
-      size: 10,
-    });
-  }),
-
-  http.get("/api/admin/users/:id", ({ params, request }) => {
-    if (!actorHas(request, "USER_VIEW")) return forbidden();
-    const account = accounts.find((a) => a.record.id === String(params.id));
-    if (!account) {
-      return HttpResponse.json(
-        { status: 404, message: "User not found." },
-        { status: 404 },
-      );
-    }
-    return HttpResponse.json(account.record);
-  }),
-
-  http.patch("/api/admin/users/:id", async ({ params, request }) => {
-    const body = (await request.json()) as Partial<UserRecord>;
-    const id = String(params.id);
-    const account = accounts.find((a) => a.record.id === id);
-    if (!account) return HttpResponse.json({ status: 404 }, { status: 404 });
-    const changesAccess = body.permissions !== undefined || body.role !== undefined;
-    if (body.fullName !== undefined || body.designation !== undefined ||
-      body.department !== undefined || body.phone !== undefined) {
-      if (!actorHas(request, "USER_UPDATE")) return forbidden();
-    }
-    if (changesAccess) {
-      if (!actorHas(request, "PERMISSION_ASSIGN")) return forbidden();
-      // Separation of duties, rule 9: no one changes their own permissions.
-      if (accountFromRequest(request)?.record.id === id) {
-        return forbidden("You cannot change your own permissions.");
-      }
-    }
-    const record = account.record;
-    if (body.fullName !== undefined) record.fullName = body.fullName;
-    if (body.designation !== undefined) record.designation = body.designation;
-    if (body.department !== undefined) record.department = body.department;
-    if (body.phone !== undefined) record.phone = body.phone;
-    if (body.role !== undefined) record.role = isRoleCode(body.role) ? body.role : null;
-    if (body.permissions !== undefined) record.permissions = body.permissions;
-    return HttpResponse.json(record);
-  }),
-
-  http.post("/api/admin/users/:id/status", async ({ params, request }) => {
-    const body = (await request.json()) as { status: UserRecord["status"] };
-    const id = String(params.id);
-    if (!actorHas(request, "USER_SUSPEND")) return forbidden();
-    // Separation of duties, rule 9: no one suspends their own account.
-    if (accountFromRequest(request)?.record.id === id) {
-      return forbidden("You cannot suspend your own account.");
-    }
-    const account = accounts.find((a) => a.record.id === id);
-    if (!account) return HttpResponse.json({ status: 404 }, { status: 404 });
-    account.record.status = body.status;
-    return HttpResponse.json(account.record);
-  }),
-
-  // The real backend issues a single-use token and emails a
-  // /reset-password#token=... link; the admin never sees or sets a password.
-  http.post("/api/admin/users/:id/reset-password", ({ params, request }) => {
-    if (!actorHas(request, "USER_RESET_CREDENTIALS")) return forbidden();
-    const account = accounts.find((a) => a.record.id === String(params.id));
-    if (!account) return HttpResponse.json({ status: 404 }, { status: 404 });
-    account.record.credentialStatus = "SETUP_PENDING";
-    // Demo passwords are kept so the seeded accounts stay usable.
-    if (!account.seeded) account.password = null;
-    return HttpResponse.json(account.record);
-  }),
-
-  http.post("/api/admin/users", async ({ request }) => {
-    if (!actorHas(request, "USER_CREATE") || !actorHas(request, "PERMISSION_ASSIGN")) {
-      return forbidden("You do not have permission to create users.");
-    }
-    const body = (await request.json()) as CreateUserBody;
-    const email = body.email?.trim().toLowerCase();
-    if (email && accounts.some((a) => a.record.email === email)) {
-      return HttpResponse.json(
-        {
-          status: 409,
-          message: "A user with this email already exists.",
-          fieldErrors: [],
-        },
-        { status: 409 },
-      );
-    }
-    if (
-      !body.fullName ||
-      !email ||
-      !body.employeeNumber ||
-      !body.designation ||
-      !body.department ||
-      !isRoleCode(body.role)
-    ) {
-      return HttpResponse.json(
-        {
-          status: 400,
-          message: "Required user details are missing.",
-        },
-        { status: 400 },
-      );
-    }
-    const id = `usr-new-${accounts.length + 1}`;
-    // The real backend generates a setup token and emails the
-    // /set-password#token=... link; the mock only records the pending account.
-    accounts.push({
-      accessToken: `mock-access-token-${id}`,
-      password: null,
-      seeded: false,
-      record: {
-        id,
-        fullName: body.fullName,
-        email,
-        employeeNumber: body.employeeNumber,
-        designation: body.designation,
-        department: body.department,
-        phone: body.phone ?? "",
-        role: body.role,
-        permissions: body.permissionIds ?? [],
-        status: "SETUP_PENDING",
-        credentialStatus: "SETUP_PENDING",
-      },
-    });
-    return HttpResponse.json({ id, status: "SETUP_PENDING" }, { status: 201 });
-  }),
-
-  http.post("/api/auth/change-password", async ({ request }) => {
-    const body = (await request.json()) as {
-      currentPassword?: string;
-      newPassword?: string;
-    };
-    const account = accountFromRequest(request);
-    if (!account || body.currentPassword !== account.password) {
-      return HttpResponse.json(
-        { status: 400, message: "Current password is incorrect." },
-        { status: 400 },
-      );
-    }
-    if (!body.newPassword || body.newPassword.length < 12) {
-      return HttpResponse.json(
-        {
-          status: 400,
-          message: "New password must be at least 12 characters.",
-        },
-        { status: 400 },
-      );
-    }
-    account.password = body.newPassword;
-    return new HttpResponse(null, { status: 204 });
-  }),
-
-  http.post("/api/auth/forgot-password", () =>
-    HttpResponse.json({
-      message: "If the account exists, reset instructions were sent.",
-    }),
-  ),
 
   // Procurement workflow endpoints
   http.get("/api/workflow/requests", ({ request }) => {

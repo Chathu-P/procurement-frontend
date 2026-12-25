@@ -77,6 +77,7 @@ export interface AuthUser {
   phone?: string;
   /** The user's role label (users.role_id). Access still comes from permissions. */
   role?: RoleCode | null;
+  mustChangePassword?: boolean;
   permissions: PermissionCode[];
 }
 

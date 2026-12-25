@@ -3,44 +3,76 @@ import {
   Alert,
   Box,
   Button,
-  Container,
+  CircularProgress,
   IconButton,
   InputAdornment,
-  Paper,
+  Stack,
   TextField,
-  Typography,
+  alpha,
 } from "@mui/material";
+import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import LockResetOutlinedIcon from "@mui/icons-material/LockResetOutlined";
 import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined";
 import VisibilityOffOutlinedIcon from "@mui/icons-material/VisibilityOffOutlined";
-import { Link as RouterLink } from "react-router-dom";
+import { isAxiosError } from "axios";
+import { Link as RouterLink, useLocation } from "react-router-dom";
 import { PasswordStrengthIndicator } from "../../../shared/components/PasswordStrengthIndicator";
+import { activateAccount, resetPassword } from "../api/authService";
+import { AuthSplitLayout, authFieldSx } from "../components/AuthSplitLayout";
 
 export function SetPasswordPage() {
+  const location = useLocation();
+  const isReset = location.pathname.includes("reset-password");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  const fragment = new URLSearchParams(window.location.hash.slice(1));
-  const token = fragment.get("token");
+  const queryToken = new URLSearchParams(location.search).get("token");
+  const hashToken = new URLSearchParams(location.hash.slice(1)).get("token");
+  const token = queryToken || hashToken;
 
   if (!token) {
     return (
-      <Container maxWidth="xs" sx={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-        <Paper elevation={2} sx={{ p: 4, width: "100%" }}>
-          <Alert severity="error" sx={{ mb: 2 }}>
-            This setup link is invalid or missing.
-          </Alert>
-          <Button component={RouterLink} to="/login" variant="contained" fullWidth>
-            Return to sign in
-          </Button>
-        </Paper>
-      </Container>
+      <AuthSplitLayout
+        title={isReset ? "Reset password" : "Activate account"}
+        subtitle="Verify your link to continue"
+      >
+        <Alert
+          severity="error"
+          sx={{
+            mb: 3,
+            borderRadius: "6px",
+            fontSize: "0.875rem",
+            lineHeight: 1.5,
+          }}
+        >
+          This {isReset ? "password reset" : "setup"} link is invalid or
+          missing.
+        </Alert>
+        <Button
+          component={RouterLink}
+          to="/login"
+          variant="contained"
+          fullWidth
+          size="large"
+          sx={{
+            py: 1.4,
+            borderRadius: "6px",
+            fontSize: "0.9375rem",
+            fontWeight: 600,
+            textTransform: "none",
+          }}
+        >
+          Return to sign in
+        </Button>
+      </AuthSplitLayout>
     );
   }
 
-  const handleSubmit = (event: FormEvent) => {
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (password.length < 12) {
       setError("Password must be at least 12 characters.");
@@ -51,37 +83,87 @@ export function SetPasswordPage() {
       return;
     }
     setError("");
-    setMessage("Your password has been set. You can now sign in.");
+    setLoading(true);
+    try {
+      const responseMessage = isReset
+        ? await resetPassword(token, password)
+        : await activateAccount(token, password);
+      setMessage(
+        responseMessage || "Your password has been set. You can now sign in.",
+      );
+    } catch (err) {
+      if (isAxiosError<{ message?: string }>(err) && err.response?.data?.message) {
+        setError(err.response.data.message);
+      } else {
+        setError("Unable to update password. The link may have expired.");
+      }
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
-    <Container maxWidth="xs" sx={{ minHeight: "100vh", display: "grid", placeItems: "center" }}>
-      <Paper elevation={2} sx={{ p: 4, width: "100%" }}>
-        <Typography variant="h5" mb={1}>
-          Set password
-        </Typography>
-        <Typography variant="body2" color="text.secondary" mb={2}>
-          Choose a strong password for your university procurement account.
-        </Typography>
-        {error && (
-          <Alert severity="error" sx={{ mb: 2 }}>
-            {error}
-          </Alert>
-        )}
-        {message && (
-          <Alert severity="success" sx={{ mb: 2 }}>
+    <AuthSplitLayout
+      title={isReset ? "Choose a new password" : "Set your password"}
+      subtitle="Choose a strong password for your university procurement account"
+    >
+      {error && (
+        <Alert
+          severity="error"
+          sx={{
+            mb: 2.5,
+            borderRadius: "6px",
+            fontSize: "0.875rem",
+            lineHeight: 1.5,
+          }}
+        >
+          {error}
+        </Alert>
+      )}
+
+      {message ? (
+        <Stack spacing={2.5}>
+          <Alert
+            severity="success"
+            sx={{
+              borderRadius: "6px",
+              fontSize: "0.875rem",
+              lineHeight: 1.5,
+            }}
+          >
             {message}
           </Alert>
-        )}
+          <Button
+            component={RouterLink}
+            to="/login"
+            variant="contained"
+            fullWidth
+            size="large"
+            sx={{
+              py: 1.4,
+              borderRadius: "6px",
+              fontSize: "0.9375rem",
+              fontWeight: 600,
+              textTransform: "none",
+            }}
+          >
+            Continue to sign in
+          </Button>
+        </Stack>
+      ) : (
         <Box component="form" onSubmit={handleSubmit} noValidate>
           <TextField
             label="New password"
             type={showPassword ? "text" : "password"}
             fullWidth
+            margin="normal"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             helperText="Minimum 12 characters"
+            autoComplete="new-password"
+            sx={authFieldSx}
             slotProps={{
+              inputLabel: { shrink: true },
               input: {
                 endAdornment: (
                   <InputAdornment position="end">
@@ -90,6 +172,7 @@ export function SetPasswordPage() {
                       onClick={() => setShowPassword((prev) => !prev)}
                       edge="end"
                       size="small"
+                      sx={{ color: "text.secondary" }}
                     >
                       {showPassword ? (
                         <VisibilityOffOutlinedIcon fontSize="small" />
@@ -107,20 +190,62 @@ export function SetPasswordPage() {
             label="Confirm password"
             type={showPassword ? "text" : "password"}
             fullWidth
+            margin="normal"
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
-            sx={{ mt: 2 }}
+            autoComplete="new-password"
+            sx={{ ...authFieldSx, mt: 2 }}
+            slotProps={{ inputLabel: { shrink: true } }}
           />
-          <Button type="submit" fullWidth variant="contained" sx={{ mt: 3 }}>
-            Set password
+          <Button
+            type="submit"
+            variant="contained"
+            fullWidth
+            size="large"
+            disabled={loading}
+            startIcon={!loading ? <LockResetOutlinedIcon /> : undefined}
+            sx={{
+              mt: 3,
+              py: 1.4,
+              borderRadius: "6px",
+              fontSize: "0.9375rem",
+              fontWeight: 600,
+              textTransform: "none",
+            }}
+          >
+            {loading ? (
+              <CircularProgress size={22} color="inherit" />
+            ) : isReset ? (
+              "Reset password"
+            ) : (
+              "Activate account"
+            )}
           </Button>
-          {message && (
-            <Button component={RouterLink} to="/login" fullWidth variant="outlined" sx={{ mt: 1.5 }}>
-              Continue to sign in
-            </Button>
-          )}
+          <Button
+            component={RouterLink}
+            to="/login"
+            variant="text"
+            fullWidth
+            startIcon={<ArrowBackIcon />}
+            sx={{
+              mt: 1.25,
+              py: 1,
+              fontSize: "0.875rem",
+              fontWeight: 500,
+              textTransform: "none",
+              color: "#1F4959",
+              borderRadius: "6px",
+              "&:hover": {
+                bgcolor: alpha("#1F4959", 0.06),
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+              },
+            }}
+          >
+            Back to sign in
+          </Button>
         </Box>
-      </Paper>
-    </Container>
+      )}
+    </AuthSplitLayout>
   );
 }

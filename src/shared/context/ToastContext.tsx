@@ -28,16 +28,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <Snackbar
         key={current?.id}
         open={Boolean(current)}
-        autoHideDuration={4000}
+        autoHideDuration={4500}
         onClose={handleClose}
-        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
       >
         {current ? (
           <Alert
             onClose={handleClose}
             severity={current.severity}
             variant="filled"
-            sx={{ width: "100%", boxShadow: 3 }}
+            sx={{
+              width: "100%",
+              minWidth: 280,
+              boxShadow: 4,
+              fontWeight: 500,
+            }}
           >
             {current.message}
           </Alert>
