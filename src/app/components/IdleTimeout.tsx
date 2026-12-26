@@ -1,10 +1,11 @@
 import { Alert, Button, Snackbar, Stack } from "@mui/material";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { setAccessToken } from "../../shared/api/axiosClient";
+import { useAuth } from "../../features/auth/context/useAuth";
 
 export function IdleTimeout({ children }: { children: ReactNode }) {
   const [warning, setWarning] = useState(false);
   const resetTimer = useRef<number | null>(null);
+  const { logout } = useAuth();
 
   const scheduleTimer = useCallback(() => {
     setWarning(false);
@@ -45,8 +46,8 @@ export function IdleTimeout({ children }: { children: ReactNode }) {
               <Button
                 color="inherit"
                 size="small"
-                onClick={() => {
-                  setAccessToken(null);
+                onClick={async () => {
+                  await logout();
                   window.location.assign("/login");
                 }}
               >

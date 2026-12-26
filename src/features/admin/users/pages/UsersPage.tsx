@@ -26,13 +26,18 @@ import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import ClearIcon from "@mui/icons-material/Clear";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
+import { useQuery } from "@tanstack/react-query";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
-import { apiClient } from "../../../../shared/api/axiosClient";
+import {
+  fetchDepartments,
+  listUsers,
+  type MappedUserRecord,
+} from "../api/userService";
 import { getRoleLabel } from "../../../../shared/utils/permissions";
 import { LoadingState } from "../../../../shared/components/LoadingState";
 import { EmptyState } from "../../../../shared/components/EmptyState";
 import { getInitials } from "../../../../shared/utils/formatters";
-import type { PageResponse, UserRecord } from "../types/user";
+import type { PageResponse } from "../types/user";
 import { useAuth } from "../../../auth/context/useAuth";
 
 export function UsersPage() {
@@ -46,11 +51,16 @@ export function UsersPage() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
-  const [department, setDepartment] = useState("");
+  const [departmentId, setDepartmentId] = useState<number | "">("");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
-  const [data, setData] = useState<PageResponse<UserRecord> | null>(null);
+  const [data, setData] = useState<PageResponse<MappedUserRecord> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const { data: departments = [] } = useQuery({
+    queryKey: ["backend", "departments"],
+    queryFn: fetchDepartments,
+  });
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -64,19 +74,16 @@ export function UsersPage() {
     let active = true;
     setLoading(true);
     setError("");
-    apiClient
-      .get<PageResponse<UserRecord>>("/admin/users", {
-        params: {
-          page,
-          size,
-          sort: `fullName,${sortDir}`,
-          search,
-          status,
-          department,
-        },
-      })
+    listUsers({
+      page,
+      size,
+      sort: `fullName,${sortDir}`,
+      search,
+      status,
+      departmentId,
+    })
       .then((response) => {
-        if (active) setData(response.data);
+        if (active) setData(response);
       })
       .catch(() => {
         if (active) setError("Unable to load users.");
@@ -87,7 +94,7 @@ export function UsersPage() {
     return () => {
       active = false;
     };
-  }, [page, size, search, status, department, sortDir]);
+  }, [page, size, search, status, departmentId, sortDir]);
 
   const sortedUsers = useMemo(() => {
     const rows = [...(data?.content ?? [])];
@@ -99,13 +106,13 @@ export function UsersPage() {
     return rows;
   }, [data, sortDir]);
 
-  const hasFilters = Boolean(searchInput || status || department);
+  const hasFilters = Boolean(searchInput || status || departmentId);
 
   const clearFilters = () => {
     setSearchInput("");
     setSearch("");
     setStatus("");
-    setDepartment("");
+    setDepartmentId("");
     setPage(0);
   };
 
@@ -194,19 +201,20 @@ export function UsersPage() {
           select
           label="Department"
           size="small"
-          value={department}
+          value={departmentId}
           onChange={(event) => {
-            setDepartment(event.target.value);
+            const val = event.target.value;
+            setDepartmentId(val === "" ? "" : Number(val));
             setPage(0);
           }}
           sx={{ minWidth: 180 }}
         >
           <MenuItem value="">All departments</MenuItem>
-          <MenuItem value="Engineering">Engineering</MenuItem>
-          <MenuItem value="Finance">Finance</MenuItem>
-          <MenuItem value="Science">Science</MenuItem>
-          <MenuItem value="Procurement">Procurement</MenuItem>
-          <MenuItem value="Administration">Administration</MenuItem>
+          {departments.map((dept) => (
+            <MenuItem key={dept.id} value={dept.id}>
+              {dept.name}
+            </MenuItem>
+          ))}
         </TextField>
         {hasFilters && (
           <Button

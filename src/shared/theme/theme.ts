@@ -267,6 +267,9 @@ export function createAppTheme(mode: PaletteMode = "light") {
             borderRadius: 6,
             backdropFilter: "blur(8px)",
           },
+          filled: {
+            backgroundImage: "none",
+          },
         },
       },
     },

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Avatar,
@@ -20,8 +20,21 @@ import SaveOutlinedIcon from "@mui/icons-material/SaveOutlined";
 import LockResetOutlinedIcon from "@mui/icons-material/LockResetOutlined";
 import BlockOutlinedIcon from "@mui/icons-material/BlockOutlined";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
+import { useQuery } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { Link as RouterLink, useNavigate, useParams } from "react-router-dom";
-import { apiClient } from "../../../../shared/api/axiosClient";
+import {
+  fetchDepartments,
+  fetchPermissions,
+  fetchRoles,
+  getUser,
+  resendUserInvitation,
+  updateUser,
+  updateUserPermissions,
+  updateUserStatus,
+  type MappedUserRecord,
+} from "../api/userService";
+import { requestPasswordReset } from "../../../auth/api/authService";
 import { LoadingState } from "../../../../shared/components/LoadingState";
 import { useToast } from "../../../../shared/context/useToast";
 import { useConfirm } from "../../../../shared/context/useConfirm";
@@ -35,7 +48,6 @@ import {
 import type { PermissionCode, RoleCode } from "../../../../shared/types/auth";
 import { PermissionChecklist } from "../components/PermissionChecklist";
 import { useAuth } from "../../../auth/context/useAuth";
-import type { UserRecord } from "../types/user";
 
 export function UserDetailPage() {
   const { userId } = useParams();
@@ -49,17 +61,42 @@ export function UserDetailPage() {
   const canSuspend = hasPermission("USER_SUSPEND");
   const canResetCreds = hasPermission("USER_RESET_CREDENTIALS");
 
-  const [record, setRecord] = useState<UserRecord | null>(null);
+  const [record, setRecord] = useState<MappedUserRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const [fullName, setFullName] = useState("");
   const [designation, setDesignation] = useState("");
-  const [department, setDepartment] = useState("Engineering");
+  const [departmentId, setDepartmentId] = useState<number | "">("");
   const [phone, setPhone] = useState("");
   const [permissions, setPermissions] = useState<PermissionCode[]>([]);
   const [role, setRole] = useState<RoleCode | null>(null);
+
+  const { data: departments = [] } = useQuery({
+    queryKey: ["backend", "departments"],
+    queryFn: fetchDepartments,
+  });
+
+  const { data: roles = [] } = useQuery({
+    queryKey: ["backend", "roles"],
+    queryFn: fetchRoles,
+  });
+
+  const { data: backendPermissions = [] } = useQuery({
+    queryKey: ["backend", "permissions"],
+    queryFn: fetchPermissions,
+  });
+
+  const permissionIdByCode = useMemo(
+    () => new Map(backendPermissions.map((p) => [p.code, p.id])),
+    [backendPermissions],
+  );
+
+  const permissionCodeById = useMemo(
+    () => new Map(backendPermissions.map((p) => [p.id, p.code])),
+    [backendPermissions],
+  );
 
   // Separation of duties, rule 9: administrators cannot change their own
   // permissions or suspend their own account.
@@ -67,21 +104,23 @@ export function UserDetailPage() {
   const canEditAccess = canAssignPerms && !isSelf;
   const canSuspendThis = canSuspend && !isSelf;
 
+  const applyRecord = (u: MappedUserRecord) => {
+    setRecord(u);
+    setFullName(u.fullName);
+    setDesignation(u.designation);
+    setDepartmentId(u.departmentId ?? "");
+    setPhone(u.phone);
+    setPermissions(u.permissions);
+    setRole(u.role);
+  };
 
   const loadUser = useCallback(async () => {
     if (!userId) return;
     setLoading(true);
     setError("");
     try {
-      const response = await apiClient.get<UserRecord>(`/admin/users/${userId}`);
-      const u = response.data;
-      setRecord(u);
-      setFullName(u.fullName);
-      setDesignation(u.designation);
-      setDepartment(u.department);
-      setPhone(u.phone);
-      setPermissions(u.permissions);
-      setRole(u.role);
+      const u = await getUser(userId);
+      applyRecord(u);
     } catch {
       setError("Unable to load user details.");
     } finally {
@@ -105,27 +144,37 @@ export function UserDetailPage() {
     if (!ok) return;
     setSaving(true);
     try {
-      const response = await apiClient.patch<UserRecord>(
-        `/admin/users/${record.id}`,
-        {
-          ...(canUpdate
-            ? {
-              fullName: fullName.trim(),
-              designation: designation.trim(),
-              department,
-              phone: phone.trim(),
-            }
-            : {}),
-          ...(canEditAccess ? { role, permissions } : {}),
-        },
-      );
-      setRecord(response.data);
+      let updated = record;
+      const roleObj = role ? roles.find((r) => r.code === role) : undefined;
+      if (canUpdate || (canEditAccess && roleObj && roleObj.id !== record.roleId)) {
+        updated = await updateUser(record.id, {
+          fullName: fullName.trim() || record.fullName,
+          designation: canUpdate ? designation.trim() : record.designation,
+          departmentId:
+            canUpdate && departmentId !== "" ? departmentId : record.departmentId,
+          roleId: canEditAccess && roleObj ? roleObj.id : record.roleId,
+          phone: canUpdate ? phone.trim() : record.phone,
+        });
+      }
+
+      if (canEditAccess) {
+        const numericPermissionIds = permissions
+          .map((code) => permissionIdByCode.get(code))
+          .filter((id): id is number => typeof id === "number");
+        updated = await updateUserPermissions(record.id, numericPermissionIds);
+      }
+
+      applyRecord(updated);
       showToast(
         canEditAccess ? "User profile, role and permissions updated" : "User profile updated",
         "success",
       );
-    } catch {
-      showToast("Failed to save user changes", "error");
+    } catch (err) {
+      const msg =
+        isAxiosError<{ message?: string }>(err) && err.response?.data?.message
+          ? err.response.data.message
+          : "Failed to save user changes";
+      showToast(msg, "error");
     } finally {
       setSaving(false);
     }
@@ -133,7 +182,7 @@ export function UserDetailPage() {
 
   const handleToggleStatus = async () => {
     if (!record) return;
-    const nextStatus = record.status === "SUSPENDED" ? "ACTIVE" : "SUSPENDED";
+    const nextStatus = record.status === "SUSPENDED" ? "VERIFIED" : "SUSPENDED";
     const ok = await confirm({
       title:
         nextStatus === "SUSPENDED"
@@ -148,39 +197,45 @@ export function UserDetailPage() {
     });
     if (!ok) return;
     try {
-      const response = await apiClient.post<UserRecord>(
-        `/admin/users/${record.id}/status`,
-        { status: nextStatus },
-      );
-      setRecord(response.data);
+      const updated = await updateUserStatus(record.id, nextStatus);
+      applyRecord(updated);
       showToast(
         nextStatus === "SUSPENDED"
           ? `${record.fullName} suspended`
           : `${record.fullName} reactivated`,
         nextStatus === "SUSPENDED" ? "warning" : "success",
       );
-    } catch {
-      showToast("Unable to change user status", "error");
+    } catch (err) {
+      const msg =
+        isAxiosError<{ message?: string }>(err) && err.response?.data?.message
+          ? err.response.data.message
+          : "Unable to change user status";
+      showToast(msg, "error");
     }
   };
 
   const handleResetPassword = async () => {
     if (!record) return;
+    const isSetupPending = record.credentialStatus === "SETUP_PENDING";
     const ok = await confirm({
-      title: "Send password reset email?",
-      message: `Send a password reset link to ${record.email}? ${record.fullName} will choose a new password from the link.`,
-      confirmLabel: "Send reset email",
+      title: isSetupPending ? "Resend setup invitation?" : "Send password reset email?",
+      message: isSetupPending
+        ? `Send a new account activation link to ${record.email}?`
+        : `Send a password reset link to ${record.email}? ${record.fullName} will choose a new password from the link.`,
+      confirmLabel: isSetupPending ? "Resend invitation" : "Send reset email",
       confirmColor: "warning",
     });
     if (!ok) return;
     try {
-      const response = await apiClient.post<UserRecord>(
-        `/admin/users/${record.id}/reset-password`,
-      );
-      setRecord(response.data);
-      showToast(`Password reset email sent to ${record.email}`, "success");
+      if (isSetupPending) {
+        await resendUserInvitation(record.id);
+        showToast(`Activation invitation resent to ${record.email}`, "success");
+      } else {
+        await requestPasswordReset(record.email);
+        showToast(`Password reset email sent to ${record.email}`, "success");
+      }
     } catch {
-      showToast("Unable to send the password reset email", "error");
+      showToast("Unable to send the email", "error");
     }
   };
 
@@ -272,7 +327,9 @@ export function UserDetailPage() {
                 startIcon={<LockResetOutlinedIcon />}
                 onClick={() => void handleResetPassword()}
               >
-                Send password reset
+                {record.credentialStatus === "SETUP_PENDING"
+                  ? "Resend invitation"
+                  : "Send password reset"}
               </Button>
             )}
             {canSuspendThis && (
@@ -323,17 +380,18 @@ export function UserDetailPage() {
               select
               label="Department"
               fullWidth
-              value={department}
+              value={departmentId}
               disabled={!canUpdate}
-              onChange={(e) => setDepartment(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setDepartmentId(val === "" ? "" : Number(val));
+              }}
             >
-              {["Engineering", "Finance", "Science", "Procurement", "Administration"].map(
-                (dept) => (
-                  <MenuItem key={dept} value={dept}>
-                    {dept}
-                  </MenuItem>
-                ),
-              )}
+              {departments.map((dept) => (
+                <MenuItem key={dept.id} value={dept.id}>
+                  {dept.name} ({dept.code})
+                </MenuItem>
+              ))}
             </TextField>
           </Grid>
           <Grid size={{ xs: 12, sm: 6 }}>
@@ -374,6 +432,16 @@ export function UserDetailPage() {
                 const chosen = e.target.value;
                 if (!isRoleCode(chosen)) return;
                 setRole(chosen);
+                const backendRole = roles.find((r) => r.code === chosen);
+                if (backendRole && backendPermissions.length > 0) {
+                  const codes = backendRole.permissionIds
+                    .map((id) => permissionCodeById.get(id))
+                    .filter((c): c is PermissionCode => Boolean(c));
+                  if (codes.length > 0) {
+                    setPermissions(codes);
+                    return;
+                  }
+                }
                 setPermissions([...ROLE_TEMPLATE_MAP[chosen].permissions]);
               }}
               sx={{ minWidth: 260 }}

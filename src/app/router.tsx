@@ -20,6 +20,8 @@ export const appRouter = createBrowserRouter([
   { path: "/login", element: <LoginPage /> },
   { path: "/forgot-password", element: <ForgotPasswordPage /> },
   { path: "/set-password", element: <SetPasswordPage /> },
+  { path: "/activate", element: <SetPasswordPage /> },
+  { path: "/activate-account", element: <SetPasswordPage /> },
   { path: "/reset-password", element: <SetPasswordPage /> },
   { path: "/403", element: <StatusPage code={403} /> },
   { path: "*", element: <StatusPage code={404} /> },
