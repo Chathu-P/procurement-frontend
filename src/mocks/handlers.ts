@@ -1,10 +1,6 @@
 import { http, HttpResponse } from "msw";
 import type { PermissionCode } from "../shared/types/auth";
 import type {
-  CreateSupplierPayload,
-  SupplierRecord,
-} from "../features/suppliers/types/supplier";
-import type {
   CreateProcurementPayload,
   DeliveryInspectionInfo,
   DraftQuotationPayload,
@@ -16,7 +12,6 @@ import type {
 import { getRoleLabel } from "../shared/utils/permissions";
 import { canActOnWorkflow } from "../shared/utils/workflowAccess";
 import { buildDashboardOverview, visibleRequests } from "./data/dashboardBuilder";
-import { initialSuppliers } from "./data/supplierFixtures";
 import { initialWorkflowRequests } from "./data/workflowFixtures";
 import { createSeedAccounts, type SeedAccount } from "./data/userFixtures";
 
@@ -31,7 +26,6 @@ const accounts: MockAccount[] = createSeedAccounts().map((account) => ({
 }));
 
 let workflowStore: ProcurementRequest[] = structuredClone(initialWorkflowRequests);
-let supplierStore: SupplierRecord[] = structuredClone(initialSuppliers);
 
 function tokenOf(request: Request): string | undefined {
   return request.headers.get("Authorization")?.replace(/^Bearer /, "");
@@ -39,9 +33,10 @@ function tokenOf(request: Request): string | undefined {
 
 function decodeJwtClaims(token: string): { sub?: string; email?: string } | null {
   const parts = token.split(".");
-  if (parts.length !== 3) return null;
+  const payload = parts[1];
+  if (parts.length !== 3 || !payload) return null;
   try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const base64 = payload.replace(/-/g, "+").replace(/_/g, "/");
     return JSON.parse(atob(base64)) as { sub?: string; email?: string };
   } catch {
     return null;
@@ -62,6 +57,7 @@ function accountFromRequest(request: Request): MockAccount | undefined {
   if (byEmail) return byEmail;
 
   const fallback = accounts[0];
+  if (!fallback) return undefined;
   return {
     ...fallback,
     accessToken: token,
@@ -211,53 +207,6 @@ export const handlers = [
       type: "SYSTEM",
     });
     return HttpResponse.json(req);
-  }),
-
-  // Supplier master records (NOT user accounts or login roles)
-  http.get("/api/suppliers", ({ request }) => {
-    if (!actorHas(request, "SUPPLIER_VIEW")) return forbidden();
-    return HttpResponse.json(supplierStore);
-  }),
-
-  http.post("/api/suppliers", async ({ request }) => {
-    if (!actorHas(request, "SUPPLIER_MANAGE")) return forbidden();
-    const body = (await request.json()) as CreateSupplierPayload;
-    if (!body.companyName?.trim()) {
-      return HttpResponse.json(
-        { status: 400, message: "Company name is required." },
-        { status: 400 },
-      );
-    }
-    const created: SupplierRecord = {
-      id: `sup-${Date.now()}`,
-      companyName: body.companyName.trim(),
-      businessRegNo: body.businessRegNo?.trim() || `PV-${Math.floor(10000 + Math.random() * 89999)}`,
-      category: body.category?.trim() || "General Supplies",
-      contactPerson: body.contactPerson?.trim() || "",
-      email: body.email?.trim() || "",
-      phone: body.phone?.trim() || "",
-      address: body.address?.trim() || "",
-      createdAt: new Date().toISOString(),
-    };
-    supplierStore = [created, ...supplierStore];
-    return HttpResponse.json(created, { status: 201 });
-  }),
-
-  http.patch("/api/suppliers/:id", async ({ params, request }) => {
-    if (!actorHas(request, "SUPPLIER_MANAGE")) return forbidden();
-    const body = (await request.json()) as Partial<CreateSupplierPayload>;
-    const existing = supplierStore.find((s) => s.id === String(params.id));
-    if (!existing) {
-      return HttpResponse.json({ status: 404, message: "Supplier not found." }, { status: 404 });
-    }
-    if (body.companyName !== undefined) existing.companyName = body.companyName.trim();
-    if (body.businessRegNo !== undefined) existing.businessRegNo = body.businessRegNo.trim();
-    if (body.category !== undefined) existing.category = body.category.trim();
-    if (body.contactPerson !== undefined) existing.contactPerson = body.contactPerson.trim();
-    if (body.email !== undefined) existing.email = body.email.trim();
-    if (body.phone !== undefined) existing.phone = body.phone.trim();
-    if (body.address !== undefined) existing.address = body.address.trim();
-    return HttpResponse.json(existing);
   }),
 
   http.post("/api/workflow/requests/:id/quotations", async ({ params, request }) => {

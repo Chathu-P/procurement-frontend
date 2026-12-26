@@ -13,22 +13,16 @@ import {
   Typography,
 } from "@mui/material";
 import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
+import { useQuery } from "@tanstack/react-query";
+import { isAxiosError } from "axios";
 import { useConfirm } from "../../../shared/context/useConfirm";
+import { getSupplierCategories } from "../api/suppliersApi";
 import type {
   CreateSupplierPayload,
   SupplierRecord,
 } from "../types/supplier";
 
-const SUPPLIER_CATEGORIES = [
-  "IT & Computing",
-  "Networking",
-  "Audio Visual",
-  "Laboratory & Workshop",
-  "Safety Equipment",
-  "Electrical & Power",
-  "Furniture & Fixtures",
-  "General Supplies",
-] as const;
+const OTHER_CATEGORY_VALUE = "__OTHER__";
 
 interface SupplierFormDialogProps {
   open: boolean;
@@ -43,15 +37,20 @@ function SupplierFormBody({
   initialSupplier,
 }: Omit<SupplierFormDialogProps, "open">) {
   const { confirm } = useConfirm();
+  const { data: backendCategories = [], isLoading: loadingCategories } =
+    useQuery({
+      queryKey: ["suppliers", "categories"],
+      queryFn: getSupplierCategories,
+    });
+
   const [companyName, setCompanyName] = useState(
     initialSupplier?.companyName ?? "",
   );
   const [businessRegNo, setBusinessRegNo] = useState(
     initialSupplier?.businessRegNo ?? "",
   );
-  const [category, setCategory] = useState(
-    initialSupplier?.category ?? "IT & Computing",
-  );
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [customCategory, setCustomCategory] = useState<string | null>(null);
   const [contactPerson, setContactPerson] = useState(
     initialSupplier?.contactPerson ?? "",
   );
@@ -61,14 +60,49 @@ function SupplierFormBody({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const initialInBackend = Boolean(
+    initialSupplier?.category &&
+    backendCategories.includes(initialSupplier.category),
+  );
+
+  const defaultCategory = initialSupplier?.category
+    ? initialInBackend
+      ? initialSupplier.category
+      : OTHER_CATEGORY_VALUE
+    : (backendCategories[0] ?? OTHER_CATEGORY_VALUE);
+
+  const effectiveCategory: string = loadingCategories
+    ? ""
+    : (selectedCategory ?? defaultCategory);
+
+  const effectiveCustomCategory =
+    customCategory ??
+    (!loadingCategories && initialSupplier?.category && !initialInBackend
+      ? initialSupplier.category
+      : "");
+
+  const isOtherSelected = effectiveCategory === OTHER_CATEGORY_VALUE;
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    const resolvedCategory = isOtherSelected
+      ? effectiveCustomCategory.trim()
+      : effectiveCategory.trim();
+
     if (!companyName.trim()) {
       setError("Supplier company name is required.");
       return;
     }
     if (!businessRegNo.trim()) {
       setError("Business registration number is required.");
+      return;
+    }
+    if (!resolvedCategory) {
+      setError(
+        isOtherSelected
+          ? "Please enter a category name."
+          : "Please select a supply category.",
+      );
       return;
     }
     if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
@@ -89,15 +123,19 @@ function SupplierFormBody({
       await onSave({
         companyName: companyName.trim(),
         businessRegNo: businessRegNo.trim(),
-        category,
+        category: resolvedCategory,
         contactPerson: contactPerson.trim(),
         email: email.trim(),
         phone: phone.trim(),
         address: address.trim(),
       });
       onClose();
-    } catch {
-      setError("Unable to save supplier record. Please try again.");
+    } catch (err) {
+      if (isAxiosError<{ message?: string }>(err) && err.response?.data?.message) {
+        setError(err.response.data.message);
+      } else {
+        setError("Unable to save supplier record. Please try again.");
+      }
     } finally {
       setSaving(false);
     }
@@ -140,18 +178,38 @@ function SupplierFormBody({
           <Grid size={{ xs: 12, sm: 6 }}>
             <TextField
               select
+              required
               label="Supply category"
               fullWidth
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              disabled={loadingCategories}
+              value={effectiveCategory}
+              onChange={(e) => {
+                setSelectedCategory(e.target.value);
+                if (e.target.value !== OTHER_CATEGORY_VALUE) {
+                  setCustomCategory("");
+                }
+              }}
             >
-              {SUPPLIER_CATEGORIES.map((cat) => (
+              {backendCategories.map((cat) => (
                 <MenuItem key={cat} value={cat}>
                   {cat}
                 </MenuItem>
               ))}
+              <MenuItem value={OTHER_CATEGORY_VALUE}>Other</MenuItem>
             </TextField>
           </Grid>
+          {isOtherSelected && (
+            <Grid size={{ xs: 12, sm: 6 }}>
+              <TextField
+                label="Specify category"
+                required
+                fullWidth
+                value={effectiveCustomCategory}
+                onChange={(e) => setCustomCategory(e.target.value)}
+                placeholder="e.g., Printing & Stationery"
+              />
+            </Grid>
+          )}
           <Grid size={{ xs: 12, sm: 6 }}>
             <TextField
               label="Contact person"

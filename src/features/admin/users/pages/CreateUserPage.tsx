@@ -103,8 +103,9 @@ export function CreateUserPage() {
   const appliedTemplateRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!department && departments.length > 0) {
-      setValue("department", String(departments[0].id));
+    const firstDepartment = departments[0];
+    if (!department && firstDepartment) {
+      setValue("department", String(firstDepartment.id));
     }
   }, [department, departments, setValue]);
 
