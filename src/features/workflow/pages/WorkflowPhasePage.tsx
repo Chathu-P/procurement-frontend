@@ -25,7 +25,7 @@ import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Navigate,
   Link as RouterLink,
@@ -41,8 +41,9 @@ import { formatCurrency, formatDateOnly } from "../../../shared/utils/formatters
 import { accessiblePhases } from "../../../shared/utils/workflowAccess";
 import {
   createProcurementRequest,
-  getWorkflowRequests,
+  workflowErrorMessage,
 } from "../api/workflowApi";
+import { useWorkflowRequests } from "../hooks/useWorkflowRequests";
 import type {
   CreateProcurementPayload,
   ProcurementPhaseNumber,
@@ -63,7 +64,7 @@ const PHASES = [
 function statusColor(status: string): "success" | "warning" | "error" | "info" | "default" {
   const s = status.toLowerCase();
   if (s.includes("completed") || s.includes("closed") || s.includes("approved")) return "success";
-  if (s.includes("returned") || s.includes("pending") || s.includes("draft")) return "warning";
+  if (s.includes("recalled") || s.includes("returned") || s.includes("pending") || s.includes("draft")) return "warning";
   if (s.includes("reject")) return "error";
   if (s.includes("progress") || s.includes("review") || s.includes("inspection")) return "info";
   return "default";
@@ -79,6 +80,8 @@ export function WorkflowPhasePage() {
 
   const phaseIndex = Math.max(0, Math.min(5, (Number(phase) || 1) - 1));
   const activePhase = PHASES[phaseIndex]!;
+  const isApplicantRequestList =
+    user?.role === "APPLICANT" && activePhase.num === 1;
 
   const [search, setSearch] = useState("");
   const [showAllPhases, setShowAllPhases] = useState(false);
@@ -89,10 +92,13 @@ export function WorkflowPhasePage() {
   const visiblePhases = PHASES.filter((p) => allowedPhases.includes(p.num));
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
 
-  const { data: requests = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ["workflow", "requests"],
-    queryFn: getWorkflowRequests,
-  });
+  const {
+    data: requests = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useWorkflowRequests();
 
   // Deep link support for ?ref=PR-2026-021
   const refParam = searchParams.get("ref");
@@ -126,8 +132,8 @@ export function WorkflowPhasePage() {
     const q = search.trim().toLowerCase();
     return requests.filter((req) => {
       const matchesPhase = showAllPhases
-        ? allowedPhases.includes(req.phase)
-        : req.phase === activePhase.num;
+        ? isApplicantRequestList || allowedPhases.includes(req.phase)
+        : isApplicantRequestList || req.phase === activePhase.num;
       const matchesSearch =
         !q ||
         req.reference.toLowerCase().includes(q) ||
@@ -136,7 +142,14 @@ export function WorkflowPhasePage() {
         req.requesterName.toLowerCase().includes(q);
       return matchesPhase && matchesSearch;
     });
-  }, [activePhase.num, allowedPhases, requests, search, showAllPhases]);
+  }, [
+    activePhase.num,
+    allowedPhases,
+    isApplicantRequestList,
+    requests,
+    search,
+    showAllPhases,
+  ]);
 
   const createMutation = useMutation({
     mutationFn: (payload: CreateProcurementPayload) =>
@@ -317,7 +330,7 @@ export function WorkflowPhasePage() {
             </Button>
           }
         >
-          Unable to load procurement requests.
+          {workflowErrorMessage(error, "Unable to load procurement requests.")}
         </Alert>
       ) : filteredRequests.length === 0 ? (
         <Paper variant="outlined">

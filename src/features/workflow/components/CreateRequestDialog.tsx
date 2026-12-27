@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import { workflowErrorMessage } from "../api/workflowApi";
 import { formatCurrency } from "../../../shared/utils/formatters";
 import { useConfirm } from "../../../shared/context/useConfirm";
 import type {
@@ -53,6 +54,20 @@ const emptyItem = (): DraftLineItem => ({
   specifications: "",
 });
 
+const DEPARTMENTS = [
+  "Animal Science",
+  "Export Agriculture",
+  "Food Science and Technology",
+  "Computer Science and Informatics",
+  "Science and Technology",
+  "Applied Earth Sciences",
+  "Management Science",
+  "Tourism Studies",
+  "Engineering Technology",
+  "Biosystems Technology",
+  "Information and Communication Technology",
+];
+
 export function CreateRequestDialog({
   open,
   onClose,
@@ -75,7 +90,10 @@ export function CreateRequestDialog({
     setError("");
     if (prefillFrom) {
       setTitle(prefillFrom.title);
-      setDepartment(prefillFrom.department);
+      setDepartment(
+        DEPARTMENTS.find((name) => name === prefillFrom.department) ??
+          DEPARTMENTS[0]!,
+      );
       setBudgetCode(prefillFrom.budgetCode ?? "");
       setDeadline(
         prefillFrom.deadline ? prefillFrom.deadline.slice(0, 10) : "",
@@ -94,7 +112,10 @@ export function CreateRequestDialog({
       );
     } else {
       setTitle("");
-      setDepartment(defaultDepartment);
+      setDepartment(
+        DEPARTMENTS.find((name) => name === defaultDepartment) ??
+          DEPARTMENTS[0]!,
+      );
       setBudgetCode("");
       setDeadline("");
       setJustification("");
@@ -150,7 +171,7 @@ export function CreateRequestDialog({
         title: title.trim(),
         department,
         budgetCode: budgetCode.trim() || undefined,
-        deadline: deadline ? `${deadline}T12:00:00Z` : undefined,
+        deadline: deadline || undefined,
         justification: justification.trim(),
         items: validItems.map((item) => ({
           ...item,
@@ -160,8 +181,11 @@ export function CreateRequestDialog({
         })),
       });
       onClose();
-    } catch {
-      setError("Unable to save procurement request. Please try again.");
+    } catch (submitError) {
+      setError(workflowErrorMessage(
+        submitError,
+        "Unable to save procurement request. Please try again.",
+      ));
     } finally {
       setSubmitting(false);
     }
@@ -200,7 +224,7 @@ export function CreateRequestDialog({
                 value={department}
                 onChange={(e) => setDepartment(e.target.value)}
               >
-                {["Engineering", "Science", "Finance", "Procurement", "IT Services", "Administration"].map(
+                {DEPARTMENTS.map(
                   (dept) => (
                     <MenuItem key={dept} value={dept}>
                       {dept}

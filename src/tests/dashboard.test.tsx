@@ -38,7 +38,7 @@ function renderDashboard(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-  client.setQueryData(["dashboard", "overview"], fixture);
+  client.setQueryData(["dashboard", "overview", "test-user"], fixture);
   return render(
     <QueryClientProvider client={client}>
       <AuthContext.Provider

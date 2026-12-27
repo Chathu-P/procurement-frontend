@@ -1,17 +1,15 @@
 import { http, HttpResponse } from "msw";
 import type { PermissionCode } from "../shared/types/auth";
 import type {
-  CreateProcurementPayload,
   DeliveryInspectionInfo,
   DraftQuotationPayload,
   ProcurementRequest,
-  ReviewDecision,
   SupplierQuotation,
   VerifyQuotationPayload,
 } from "../features/workflow/types/workflow";
 import { getRoleLabel } from "../shared/utils/permissions";
 import { canActOnWorkflow } from "../shared/utils/workflowAccess";
-import { buildDashboardOverview, visibleRequests } from "./data/dashboardBuilder";
+import { buildDashboardOverview } from "./data/dashboardBuilder";
 import { initialWorkflowRequests } from "./data/workflowFixtures";
 import { createSeedAccounts, type SeedAccount } from "./data/userFixtures";
 
@@ -25,7 +23,7 @@ const accounts: MockAccount[] = createSeedAccounts().map((account) => ({
   seeded: true,
 }));
 
-let workflowStore: ProcurementRequest[] = structuredClone(initialWorkflowRequests);
+const workflowStore: ProcurementRequest[] = structuredClone(initialWorkflowRequests);
 
 function tokenOf(request: Request): string | undefined {
   return request.headers.get("Authorization")?.replace(/^Bearer /, "");
@@ -99,116 +97,7 @@ export const handlers = [
     );
   }),
 
-  // Procurement workflow endpoints
-  http.get("/api/workflow/requests", ({ request }) => {
-    const account = accountFromRequest(request);
-    return HttpResponse.json(account ? visibleRequests(account.record, workflowStore) : []);
-  }),
-
-  http.post("/api/workflow/requests", async ({ request }) => {
-    if (!actorHas(request, "REQUEST_CREATE")) return forbidden();
-    const body = (await request.json()) as CreateProcurementPayload;
-    const now = new Date().toISOString();
-    const num = 40 + workflowStore.length;
-    const estimatedTotal = body.items.reduce(
-      (sum, item) => sum + item.quantity * item.estimatedUnitPrice,
-      0,
-    );
-    const created: ProcurementRequest = {
-      id: `req-0${num}`,
-      reference: `PR-2026-0${num}`,
-      title: body.title,
-      department: body.department,
-      requesterName: actorName(request),
-      phase: 2,
-      status: "Awaiting Review",
-      estimatedTotal,
-      budgetCode: body.budgetCode,
-      budgetAvailable: false,
-      justification: body.justification,
-      deadline: body.deadline,
-      createdAt: now,
-      updatedAt: now,
-      items: body.items.map((item, idx) => ({
-        ...item,
-        id: `itm-${num}-${idx + 1}`,
-      })),
-      quotations: [],
-      comments: [
-        {
-          id: `c-${Date.now()}`,
-          authorName: actorName(request),
-          authorRole: actorRole(request),
-          timestamp: now,
-          message: "Procurement request submitted for review and budget verification.",
-          type: "SYSTEM",
-        },
-      ],
-    };
-    workflowStore = [created, ...workflowStore];
-    return HttpResponse.json(created, { status: 201 });
-  }),
-
-  http.post("/api/workflow/requests/:id/budget", async ({ params, request }) => {
-    if (!actorHas(request, "BUDGET_CHECK")) return forbidden();
-    const body = (await request.json()) as {
-      budgetCode: string;
-      available: boolean;
-    };
-    const req = workflowStore.find((r) => r.id === String(params.id));
-    if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
-    const now = new Date().toISOString();
-    req.budgetCode = body.budgetCode;
-    req.budgetAvailable = body.available;
-    req.updatedAt = now;
-    req.comments.unshift({
-      id: `c-${Date.now()}`,
-      authorName: actorName(request),
-      authorRole: actorRole(request),
-      timestamp: now,
-      message: `Budget availability confirmed under vote ${body.budgetCode}.`,
-      type: "SYSTEM",
-    });
-    return HttpResponse.json(req);
-  }),
-
-  http.post("/api/workflow/requests/:id/review", async ({ params, request }) => {
-    const body = (await request.json()) as {
-      decision: ReviewDecision;
-      comment: string;
-    };
-    const required: PermissionCode =
-      body.decision === "RECALL" ? "REQUEST_RECALL" : "COMMITTEE_DECIDE";
-    if (!actorHas(request, required)) return forbidden();
-    const req = workflowStore.find((r) => r.id === String(params.id));
-    if (!req) return HttpResponse.json({ status: 404 }, { status: 404 });
-    const now = new Date().toISOString();
-    if (body.decision === "APPROVE") {
-      req.phase = 3;
-      req.status = "Quotations Open";
-    } else if (body.decision === "RECALL") {
-      // The recalled request stays locked; the applicant submits the
-      // corrections as a new application with a new reference number.
-      req.phase = 1;
-      req.status = "Recalled";
-    } else {
-      req.status = "Rejected";
-    }
-    req.updatedAt = now;
-    req.comments.unshift({
-      id: `c-${Date.now()}`,
-      authorName: actorName(request),
-      authorRole: actorRole(request),
-      timestamp: now,
-      message:
-        body.decision === "RECALL"
-          ? `Recalled: ${body.comment} The request stays locked; submit the corrections as a new application.`
-          : `${body.decision === "APPROVE" ? "Approved" : "Rejected"}: ${body.comment}`,
-      type: "SYSTEM",
-    });
-    return HttpResponse.json(req);
-  }),
-
+  // Phase 3-6 workflow endpoints remain mocked until their persistence work is done.
   http.post("/api/workflow/requests/:id/quotations", async ({ params, request }) => {
     if (!actorHas(request, "QUOTATION_UPLOAD") || !actorHas(request, "QUOTATION_ENTER")) {
       return forbidden();
