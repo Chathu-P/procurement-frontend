@@ -1,49 +1,100 @@
-import { apiClient } from "../../../shared/api/axiosClient";
+import { isAxiosError } from "axios";
+import { apiClient, authApiClient } from "../../../shared/api/axiosClient";
 import type {
   CreateProcurementPayload,
   DeliveryInspectionInfo,
   DraftQuotationPayload,
+  ProcurementLineItem,
+  ProcurementPhaseNumber,
   ProcurementRequest,
   ReviewDecision,
   TechnicalScore,
   VerifyQuotationPayload,
+  WorkflowComment,
 } from "../types/workflow";
 
+interface WorkflowRequestDto
+  extends Omit<
+    ProcurementRequest,
+    "id" | "phase" | "deadline" | "items" | "comments" | "quotations"
+  > {
+  id: number | string;
+  phase: number;
+  deadline?: string | null;
+  items: Array<Omit<ProcurementLineItem, "id"> & { id: number | string }>;
+  comments: Array<Omit<WorkflowComment, "id"> & { id: number | string }>;
+  quotations?: ProcurementRequest["quotations"];
+}
+
+interface WorkflowApiError {
+  message?: string;
+  fieldErrors?: Record<string, string>;
+}
+
+function mapWorkflowRequest(request: WorkflowRequestDto): ProcurementRequest {
+  return {
+    ...request,
+    id: String(request.id),
+    phase: request.phase as ProcurementPhaseNumber,
+    deadline: request.deadline ?? undefined,
+    items: request.items.map((item) => ({ ...item, id: String(item.id) })),
+    comments: request.comments.map((comment) => ({
+      ...comment,
+      id: String(comment.id),
+    })),
+    quotations: request.quotations ?? [],
+  };
+}
+
+export function workflowErrorMessage(error: unknown, fallback: string): string {
+  if (!isAxiosError<WorkflowApiError>(error)) {
+    return error instanceof Error ? error.message : fallback;
+  }
+
+  const body = error.response?.data;
+  const fieldMessages = body?.fieldErrors
+    ? Object.entries(body.fieldErrors).map(([field, message]) => `${field}: ${message}`)
+    : [];
+  return fieldMessages.length
+    ? fieldMessages.join("; ")
+    : body?.message || fallback;
+}
+
 export async function getWorkflowRequests(): Promise<ProcurementRequest[]> {
-  const response = await apiClient.get<ProcurementRequest[]>("/workflow/requests");
-  return response.data;
+  const response = await authApiClient.get<WorkflowRequestDto[]>("/workflow/requests");
+  return response.data.map(mapWorkflowRequest);
 }
 
 export async function createProcurementRequest(
   payload: CreateProcurementPayload,
 ): Promise<ProcurementRequest> {
-  const response = await apiClient.post<ProcurementRequest>(
+  const response = await authApiClient.post<WorkflowRequestDto>(
     "/workflow/requests",
     payload,
   );
-  return response.data;
+  return mapWorkflowRequest(response.data);
 }
 
 export async function verifyBudgetAvailability(
   id: string,
   payload: { budgetCode: string; available: boolean; note?: string },
 ): Promise<ProcurementRequest> {
-  const response = await apiClient.post<ProcurementRequest>(
+  const response = await authApiClient.post<WorkflowRequestDto>(
     `/workflow/requests/${id}/budget`,
     payload,
   );
-  return response.data;
+  return mapWorkflowRequest(response.data);
 }
 
 export async function submitReviewDecision(
   id: string,
   payload: { decision: ReviewDecision; comment: string },
 ): Promise<ProcurementRequest> {
-  const response = await apiClient.post<ProcurementRequest>(
+  const response = await authApiClient.post<WorkflowRequestDto>(
     `/workflow/requests/${id}/review`,
     payload,
   );
-  return response.data;
+  return mapWorkflowRequest(response.data);
 }
 
 export async function addSupplierQuotation(

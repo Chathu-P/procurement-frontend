@@ -15,12 +15,13 @@ import { useNavigate } from "react-router-dom";
 import { EmptyState } from "../../../shared/components/EmptyState";
 import { useAuth } from "../../auth/context/useAuth";
 import { formatDateTime } from "../../../shared/utils/formatters";
+import { accessiblePhases } from "../../../shared/utils/workflowAccess";
 import type { RecentActivity } from "../types/dashboard";
 
 function statusColor(status: string): "success" | "warning" | "info" | "default" | "error" {
   const s = status.toLowerCase();
   if (s.includes("approved") || s.includes("completed")) return "success";
-  if (s.includes("returned") || s.includes("pending")) return "warning";
+  if (s.includes("recalled") || s.includes("returned") || s.includes("pending")) return "warning";
   if (s.includes("reject")) return "error";
   if (s.includes("progress") || s.includes("review")) return "info";
   return "default";
@@ -33,8 +34,13 @@ export function RecentActivities({
 }) {
   const { hasPermission } = useAuth();
   const navigate = useNavigate();
+  const firstAccessiblePhase = accessiblePhases(hasPermission)[0];
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const activityDestination = (reference: string) => {
+    if (!firstAccessiblePhase) return "/";
+    return `/workflow/${firstAccessiblePhase}?ref=${encodeURIComponent(reference)}`;
+  };
 
   const visibleActivities = useMemo(
     () =>
@@ -140,9 +146,7 @@ export function RecentActivities({
             <Box
               component="li"
               key={activity.id}
-              onClick={() =>
-                navigate(`/workflow/1?ref=${encodeURIComponent(activity.reference)}`)
-              }
+              onClick={() => navigate(activityDestination(activity.reference))}
               sx={{
                 p: 2,
                 borderRadius: 2,

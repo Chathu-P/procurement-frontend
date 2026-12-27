@@ -108,7 +108,9 @@ export function DashboardPage() {
               <QuickActions actions={data.quickActions} />
             </Grid>
           </Grid>
-          <WorkflowOverview phases={data.workflowSummary} />
+          {data.workflowSummary.length > 0 && (
+            <WorkflowOverview phases={data.workflowSummary} />
+          )}
           <RecentActivities activities={data.recentActivities} />
         </Stack>
       )}

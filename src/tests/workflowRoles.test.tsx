@@ -52,6 +52,24 @@ test("the Senior Assistant Bursar checks the budget but records no committee dec
   expect(screen.queryByRole("button", { name: "Recall request" })).not.toBeInTheDocument();
 });
 
+test("shows an unavailable budget after the SAB records the check", () => {
+  const request = requestByRef("PR-2026-032");
+  request.budgetAvailable = false;
+  request.comments.unshift({
+    id: "budget-unavailable",
+    authorName: "Senior Assistant Bursar",
+    authorRole: "Senior Assistant Bursar",
+    timestamp: new Date().toISOString(),
+    message: "Budget unavailable under budget vote CSI-2026-01.",
+    type: "SYSTEM",
+  });
+
+  renderDrawerAs("SAB", request);
+
+  expect(screen.getByText("Unavailable")).toBeInTheDocument();
+  expect(screen.queryByText("Pending check")).not.toBeInTheDocument();
+});
+
 test("a recalled request stays locked and the applicant starts a new application", () => {
   renderDrawerAs("APPLICANT", requestByRef("PR-2026-021"));
   expect(screen.getByText(/stays\s+locked and cannot be edited or resubmitted/)).toBeInTheDocument();

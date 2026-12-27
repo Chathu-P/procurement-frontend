@@ -53,6 +53,7 @@ import {
   updateQuotationDraft,
   verifyBudgetAvailability,
   verifyQuotationDraft,
+  workflowErrorMessage,
 } from "../api/workflowApi";
 import { canActOnWorkflow } from "../../../shared/utils/workflowAccess";
 import { QuotationDraftDialog } from "./QuotationDraftDialog";
@@ -64,6 +65,7 @@ import type {
   SupplierQuotation,
   VerifyQuotationPayload,
 } from "../types/workflow";
+import { getBudgetCheckStatus } from "../utils/budgetCheckStatus";
 
 interface RequestDetailDrawerProps {
   request: ProcurementRequest | null;
@@ -90,6 +92,9 @@ export function RequestDetailDrawer({
   const { showToast } = useToast();
   const { confirm } = useConfirm();
   const queryClient = useQueryClient();
+  const budgetCheckStatus = request
+    ? getBudgetCheckStatus(request)
+    : "PENDING";
 
   const [tab, setTab] = useState(0);
   const [budgetCodeInput, setBudgetCodeInput] = useState("");
@@ -155,9 +160,17 @@ export function RequestDetailDrawer({
   const budgetMutation = useMutation({
     mutationFn: (payload: { budgetCode: string; available: boolean }) =>
       verifyBudgetAvailability(request!.id, payload),
-    onSuccess: async () => {
+    onSuccess: async (_, vars) => {
       await invalidateAll();
-      showToast("Budget availability confirmed", "success");
+      showToast(
+        vars.available
+          ? "Budget availability confirmed"
+          : "Budget unavailability recorded",
+        "success",
+      );
+    },
+    onError: (error) => {
+      showToast(workflowErrorMessage(error, "Unable to update budget availability."), "error");
     },
   });
 
@@ -175,6 +188,9 @@ export function RequestDetailDrawer({
             : "Request rejected",
         vars.decision === "APPROVE" ? "success" : "info",
       );
+    },
+    onError: (error) => {
+      showToast(workflowErrorMessage(error, "Unable to record the review decision."), "error");
     },
   });
 
@@ -416,8 +432,20 @@ export function RequestDetailDrawer({
                       <Box mt={0.25}>
                         <Chip
                           size="small"
-                          label={request.budgetAvailable ? "Confirmed" : "Pending check"}
-                          color={request.budgetAvailable ? "success" : "warning"}
+                          label={
+                            budgetCheckStatus === "AVAILABLE"
+                              ? "Confirmed"
+                              : budgetCheckStatus === "UNAVAILABLE"
+                                ? "Unavailable"
+                                : "Pending check"
+                          }
+                          color={
+                            budgetCheckStatus === "AVAILABLE"
+                              ? "success"
+                              : budgetCheckStatus === "UNAVAILABLE"
+                                ? "error"
+                                : "warning"
+                          }
                           variant="outlined"
                         />
                       </Box>
@@ -528,6 +556,27 @@ export function RequestDetailDrawer({
                         sx={{ flexShrink: 0 }}
                       >
                         Confirm budget
+                      </Button>
+                      <Button
+                        variant="outlined"
+                        color="warning"
+                        disabled={budgetMutation.isPending || !budgetCodeInput.trim()}
+                        onClick={async () => {
+                          const ok = await confirm({
+                            title: "Record budget as unavailable?",
+                            message: `Record that funds are unavailable under budget vote ${budgetCodeInput.trim()} for ${request.reference}?`,
+                            confirmLabel: "Mark unavailable",
+                            confirmColor: "warning",
+                          });
+                          if (!ok) return;
+                          budgetMutation.mutate({
+                            budgetCode: budgetCodeInput.trim(),
+                            available: false,
+                          });
+                        }}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        Mark unavailable
                       </Button>
                     </Stack>
                   </Paper>
