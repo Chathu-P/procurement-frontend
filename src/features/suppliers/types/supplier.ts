@@ -7,6 +7,7 @@ export interface SupplierRecord {
   email: string;
   phone: string;
   address: string;
+  active?: boolean;
   createdAt: string;
 }
 

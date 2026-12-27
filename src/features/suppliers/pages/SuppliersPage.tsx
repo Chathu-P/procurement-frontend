@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Alert,
   Box,
@@ -11,6 +11,7 @@ import {
   Link,
   Paper,
   Stack,
+  TablePagination,
   TextField,
   Tooltip,
   Typography,
@@ -18,6 +19,8 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import BlockOutlinedIcon from "@mui/icons-material/BlockOutlined";
+import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import EmailOutlinedIcon from "@mui/icons-material/EmailOutlined";
 import PhoneOutlinedIcon from "@mui/icons-material/PhoneOutlined";
@@ -28,53 +31,75 @@ import { Link as RouterLink } from "react-router-dom";
 import { EmptyState } from "../../../shared/components/EmptyState";
 import { LoadingState } from "../../../shared/components/LoadingState";
 import { useAuth } from "../../auth/context/useAuth";
+import { useConfirm } from "../../../shared/context/useConfirm";
 import { useToast } from "../../../shared/context/useToast";
-import { createSupplier, getSuppliers, updateSupplier } from "../api/suppliersApi";
+import {
+  createSupplier,
+  getSupplierCategories,
+  listSuppliers,
+  updateSupplier,
+  updateSupplierStatus,
+} from "../api/suppliersApi";
 import type { CreateSupplierPayload, SupplierRecord } from "../types/supplier";
 import { SupplierFormDialog } from "../components/SupplierFormDialog";
 
 export function SuppliersPage() {
   const { hasPermission } = useAuth();
+  const { confirm } = useConfirm();
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
   const canManage = hasPermission("SUPPLIER_MANAGE");
 
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState(12);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<SupplierRecord | null>(null);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(0);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const activeParam =
+    statusFilter === "ALL" ? undefined : statusFilter === "ACTIVE";
+
   const {
-    data: suppliers = [],
+    data: pageData,
     isLoading,
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["suppliers"],
-    queryFn: getSuppliers,
+    queryKey: [
+      "suppliers",
+      "list",
+      { page, size, search, categoryFilter, statusFilter },
+    ],
+    queryFn: () =>
+      listSuppliers({
+        page,
+        size,
+        search,
+        category: categoryFilter === "ALL" ? undefined : categoryFilter,
+        active: activeParam,
+      }),
+    placeholderData: (prev) => prev,
   });
 
-  const categories = useMemo(
-    () => Array.from(new Set(suppliers.map((s) => s.category))).sort(),
-    [suppliers],
-  );
+  const { data: categories = [] } = useQuery({
+    queryKey: ["suppliers", "categories"],
+    queryFn: getSupplierCategories,
+  });
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return suppliers.filter((s) => {
-      const matchesCat =
-        categoryFilter === "ALL" || s.category === categoryFilter;
-      const matchesSearch =
-        !q ||
-        s.companyName.toLowerCase().includes(q) ||
-        s.businessRegNo.toLowerCase().includes(q) ||
-        s.contactPerson.toLowerCase().includes(q) ||
-        s.email.toLowerCase().includes(q) ||
-        s.category.toLowerCase().includes(q);
-      return matchesCat && matchesSearch;
-    });
-  }, [categoryFilter, search, suppliers]);
+  const suppliers = pageData?.content ?? [];
+  const totalElements = pageData?.totalElements ?? 0;
 
   const saveMutation = useMutation({
     mutationFn: (payload: CreateSupplierPayload) =>
@@ -90,6 +115,44 @@ export function SuppliersPage() {
       setEditing(null);
     },
   });
+
+  const statusMutation = useMutation({
+    mutationFn: ({
+      supplier,
+      nextActive,
+    }: {
+      supplier: SupplierRecord;
+      nextActive: boolean;
+    }) => updateSupplierStatus(supplier.id, nextActive),
+    onSuccess: async (updated) => {
+      await queryClient.invalidateQueries({ queryKey: ["suppliers"] });
+      showToast(
+        updated.active
+          ? `Reactivated supplier ${updated.companyName}`
+          : `Deactivated supplier ${updated.companyName}`,
+        updated.active ? "success" : "warning",
+      );
+    },
+    onError: () => {
+      showToast("Unable to update supplier status.", "error");
+    },
+  });
+
+  const handleToggleStatus = async (supplier: SupplierRecord) => {
+    const nextActive = supplier.active === false;
+    const ok = await confirm({
+      title: nextActive
+        ? `Reactivate ${supplier.companyName}?`
+        : `Deactivate ${supplier.companyName}?`,
+      message: nextActive
+        ? "This supplier will be marked active again in the directory."
+        : "This supplier will be marked inactive. You can reactivate it anytime.",
+      confirmLabel: nextActive ? "Reactivate" : "Deactivate",
+      confirmColor: nextActive ? "success" : "warning",
+    });
+    if (!ok) return;
+    statusMutation.mutate({ supplier, nextActive });
+  };
 
   return (
     <Box>
@@ -142,9 +205,9 @@ export function SuppliersPage() {
           <TextField
             size="small"
             fullWidth
-            placeholder="Search by company name, registration no., contact person, or email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by company name, registration no., contact person, email, or category..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             slotProps={{
               input: {
                 startAdornment: (
@@ -159,10 +222,48 @@ export function SuppliersPage() {
             <Chip
               size="small"
               clickable
-              label={`All (${suppliers.length})`}
+              label="All statuses"
+              color={statusFilter === "ALL" ? "secondary" : "default"}
+              variant={statusFilter === "ALL" ? "filled" : "outlined"}
+              onClick={() => {
+                setStatusFilter("ALL");
+                setPage(0);
+              }}
+            />
+            <Chip
+              size="small"
+              clickable
+              label="Active"
+              color={statusFilter === "ACTIVE" ? "success" : "default"}
+              variant={statusFilter === "ACTIVE" ? "filled" : "outlined"}
+              onClick={() => {
+                setStatusFilter("ACTIVE");
+                setPage(0);
+              }}
+            />
+            <Chip
+              size="small"
+              clickable
+              label="Inactive"
+              color={statusFilter === "INACTIVE" ? "warning" : "default"}
+              variant={statusFilter === "INACTIVE" ? "filled" : "outlined"}
+              onClick={() => {
+                setStatusFilter("INACTIVE");
+                setPage(0);
+              }}
+            />
+          </Stack>
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <Chip
+              size="small"
+              clickable
+              label="All categories"
               color={categoryFilter === "ALL" ? "primary" : "default"}
               variant={categoryFilter === "ALL" ? "filled" : "outlined"}
-              onClick={() => setCategoryFilter("ALL")}
+              onClick={() => {
+                setCategoryFilter("ALL");
+                setPage(0);
+              }}
             />
             {categories.map((cat) => (
               <Chip
@@ -172,7 +273,10 @@ export function SuppliersPage() {
                 label={cat}
                 color={categoryFilter === cat ? "primary" : "default"}
                 variant={categoryFilter === cat ? "filled" : "outlined"}
-                onClick={() => setCategoryFilter(cat)}
+                onClick={() => {
+                  setCategoryFilter(cat);
+                  setPage(0);
+                }}
               />
             ))}
           </Stack>
@@ -192,7 +296,7 @@ export function SuppliersPage() {
         >
           Unable to load suppliers.
         </Alert>
-      ) : filtered.length === 0 ? (
+      ) : suppliers.length === 0 ? (
         <Paper variant="outlined">
           <EmptyState
             title="No matching suppliers"
@@ -200,8 +304,9 @@ export function SuppliersPage() {
           />
         </Paper>
       ) : (
+        <>
         <Grid container spacing={3}>
-          {filtered.map((supplier) => (
+          {suppliers.map((supplier) => (
             <Grid key={supplier.id} size={{ xs: 12, md: 6, lg: 4 }}>
               <Paper
                 variant="outlined"
@@ -212,6 +317,7 @@ export function SuppliersPage() {
                   flexDirection: "column",
                   justifyContent: "space-between",
                   gap: 2,
+                  opacity: supplier.active === false ? 0.72 : 1,
                   "&:hover": {
                     borderColor: "primary.main",
                     transform: "translateY(-2px)",
@@ -251,28 +357,63 @@ export function SuppliersPage() {
                       </Box>
                     </Stack>
                     {canManage && (
-                      <Tooltip title="Edit supplier details">
-                        <IconButton
-                          size="small"
-                          aria-label={`Edit ${supplier.companyName}`}
-                          onClick={() => {
-                            setEditing(supplier);
-                            setDialogOpen(true);
-                          }}
+                      <Stack direction="row" spacing={0.25}>
+                        <Tooltip title="Edit supplier details">
+                          <IconButton
+                            size="small"
+                            aria-label={`Edit ${supplier.companyName}`}
+                            onClick={() => {
+                              setEditing(supplier);
+                              setDialogOpen(true);
+                            }}
+                          >
+                            <EditOutlinedIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip
+                          title={
+                            supplier.active === false
+                              ? "Reactivate supplier"
+                              : "Deactivate supplier"
+                          }
                         >
-                          <EditOutlinedIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
+                          <IconButton
+                            size="small"
+                            color={
+                              supplier.active === false ? "success" : "warning"
+                            }
+                            aria-label={
+                              supplier.active === false
+                                ? `Reactivate ${supplier.companyName}`
+                                : `Deactivate ${supplier.companyName}`
+                            }
+                            disabled={statusMutation.isPending}
+                            onClick={() => void handleToggleStatus(supplier)}
+                          >
+                            {supplier.active === false ? (
+                              <CheckCircleOutlineIcon fontSize="small" />
+                            ) : (
+                              <BlockOutlinedIcon fontSize="small" />
+                            )}
+                          </IconButton>
+                        </Tooltip>
+                      </Stack>
                     )}
                   </Stack>
 
-                  <Chip
-                    size="small"
-                    label={supplier.category}
-                    color="primary"
-                    variant="outlined"
-                    sx={{ mb: 2 }}
-                  />
+                  <Stack direction="row" gap={1} flexWrap="wrap" mb={2}>
+                    <Chip
+                      size="small"
+                      label={supplier.category}
+                      color="primary"
+                      variant="outlined"
+                    />
+                    <Chip
+                      size="small"
+                      label={supplier.active === false ? "Inactive" : "Active"}
+                      color={supplier.active === false ? "default" : "success"}
+                    />
+                  </Stack>
 
                   <Stack spacing={1}>
                     {supplier.contactPerson && (
@@ -314,6 +455,21 @@ export function SuppliersPage() {
             </Grid>
           ))}
         </Grid>
+        <Paper variant="outlined" sx={{ mt: 3 }}>
+          <TablePagination
+            component="div"
+            count={totalElements}
+            page={page}
+            onPageChange={(_, nextPage) => setPage(nextPage)}
+            rowsPerPage={size}
+            rowsPerPageOptions={[6, 12, 24]}
+            onRowsPerPageChange={(event) => {
+              setSize(Number(event.target.value));
+              setPage(0);
+            }}
+          />
+        </Paper>
+        </>
       )}
 
       <SupplierFormDialog

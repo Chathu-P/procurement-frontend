@@ -50,7 +50,7 @@ function renderDashboard(
             permissions,
           },
           login: () => undefined,
-          logout: () => undefined,
+          logout: async () => undefined,
           hasPermission: (permission) => permissions.includes(permission),
         }}
       >
@@ -122,7 +122,7 @@ test("shows loading while dashboard data is pending", () => {
         value={{
           user: null,
           login: () => undefined,
-          logout: () => undefined,
+          logout: async () => undefined,
           hasPermission: () => false,
         }}
       >
@@ -148,7 +148,7 @@ test("shows an error state when dashboard data cannot be retrieved", async () =>
         value={{
           user: null,
           login: () => undefined,
-          logout: () => undefined,
+          logout: async () => undefined,
           hasPermission: () => false,
         }}
       >

@@ -24,7 +24,7 @@ function renderWithUser(content: ReactNode, currentUser = user) {
       value={{
         user: currentUser,
         login: () => undefined,
-        logout: () => undefined,
+        logout: async () => undefined,
         hasPermission: (permission) =>
           currentUser.permissions.includes(permission),
       }}

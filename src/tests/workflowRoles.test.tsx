@@ -21,7 +21,7 @@ function renderDrawerAs(role: RoleCode, request: ProcurementRequest) {
         value={{
           user: { id: "u", fullName: "Test User", email: "t@university.edu", role, permissions },
           login: () => undefined,
-          logout: () => undefined,
+          logout: async () => undefined,
           hasPermission: (p) => permissions.includes(p),
         }}
       >
