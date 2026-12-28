@@ -55,7 +55,6 @@ export function ProfilePage() {
   };
 
   const details: Array<{ label: string; value?: string; copyable?: boolean }> = [
-    { label: "Account ID", value: user.id, copyable: true },
     { label: "Full name", value: user.fullName },
     { label: "Institutional email", value: user.email, copyable: true },
     { label: "Employee number", value: user.employeeNumber, copyable: true },
@@ -99,7 +98,6 @@ export function ProfilePage() {
             </Typography>
             <Stack direction="row" gap={1} flexWrap="wrap" mt={0.5}>
               {user.role && <Chip size="small" label={getRoleLabel(user.role)} color="primary" />}
-              {user.designation && <Chip size="small" label={user.designation} color="primary" variant="outlined" />}
               {user.department && <Chip size="small" label={user.department} variant="outlined" />}
             </Stack>
           </Box>

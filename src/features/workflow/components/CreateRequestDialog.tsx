@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   Alert,
   Box,
@@ -19,6 +20,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { workflowErrorMessage } from "../api/workflowApi";
+import { fetchDepartments } from "../../admin/users/api/userService";
 import { formatCurrency } from "../../../shared/utils/formatters";
 import { useConfirm } from "../../../shared/context/useConfirm";
 import type {
@@ -54,20 +56,6 @@ const emptyItem = (): DraftLineItem => ({
   specifications: "",
 });
 
-const DEPARTMENTS = [
-  "Animal Science",
-  "Export Agriculture",
-  "Food Science and Technology",
-  "Computer Science and Informatics",
-  "Science and Technology",
-  "Applied Earth Sciences",
-  "Management Science",
-  "Tourism Studies",
-  "Engineering Technology",
-  "Biosystems Technology",
-  "Information and Communication Technology",
-];
-
 export function CreateRequestDialog({
   open,
   onClose,
@@ -76,6 +64,17 @@ export function CreateRequestDialog({
   prefillFrom,
 }: CreateRequestDialogProps) {
   const { confirm } = useConfirm();
+  const {
+    data: departments = [],
+    isLoading: isLoadingDepartments,
+    isError: isDepartmentsError,
+    refetch: refetchDepartments,
+  } = useQuery({
+    queryKey: ["departments"],
+    queryFn: fetchDepartments,
+    enabled: open,
+    staleTime: 5 * 60 * 1000,
+  });
   const [title, setTitle] = useState("");
   const [department, setDepartment] = useState(defaultDepartment);
   const [budgetCode, setBudgetCode] = useState("");
@@ -84,16 +83,19 @@ export function CreateRequestDialog({
   const [items, setItems] = useState<DraftLineItem[]>([emptyItem()]);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const preferredDepartment = prefillFrom?.department ?? defaultDepartment;
+  const selectedDepartment = departments.some(({ name }) => name === department)
+    ? department
+    : departments.find(({ name }) => name === preferredDepartment)?.name ??
+      departments[0]?.name ??
+      "";
 
   useEffect(() => {
     if (!open) return;
     setError("");
     if (prefillFrom) {
       setTitle(prefillFrom.title);
-      setDepartment(
-        DEPARTMENTS.find((name) => name === prefillFrom.department) ??
-          DEPARTMENTS[0]!,
-      );
+      setDepartment(prefillFrom.department);
       setBudgetCode(prefillFrom.budgetCode ?? "");
       setDeadline(
         prefillFrom.deadline ? prefillFrom.deadline.slice(0, 10) : "",
@@ -112,10 +114,7 @@ export function CreateRequestDialog({
       );
     } else {
       setTitle("");
-      setDepartment(
-        DEPARTMENTS.find((name) => name === defaultDepartment) ??
-          DEPARTMENTS[0]!,
-      );
+      setDepartment(defaultDepartment);
       setBudgetCode("");
       setDeadline("");
       setJustification("");
@@ -149,6 +148,10 @@ export function CreateRequestDialog({
       setError("Title and procurement justification are required.");
       return;
     }
+    if (!departments.some(({ name }) => name === selectedDepartment)) {
+      setError("Select an active department before submitting.");
+      return;
+    }
     const validItems = items.filter((item) => item.description.trim().length > 0);
     if (validItems.length === 0) {
       setError("Add at least one line item with a description.");
@@ -169,7 +172,7 @@ export function CreateRequestDialog({
     try {
       await onSubmit({
         title: title.trim(),
-        department,
+        department: selectedDepartment,
         budgetCode: budgetCode.trim() || undefined,
         deadline: deadline || undefined,
         justification: justification.trim(),
@@ -205,6 +208,23 @@ export function CreateRequestDialog({
               {error}
             </Alert>
           )}
+          {isDepartmentsError ? (
+            <Alert
+              severity="error"
+              sx={{ mb: 2 }}
+              action={
+                <Button color="inherit" onClick={() => void refetchDepartments()}>
+                  Retry
+                </Button>
+              }
+            >
+              Unable to load departments.
+            </Alert>
+          ) : !isLoadingDepartments && departments.length === 0 ? (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              No active departments are available. The request cannot be submitted.
+            </Alert>
+          ) : null}
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, md: 8 }}>
               <TextField
@@ -221,13 +241,21 @@ export function CreateRequestDialog({
                 select
                 label="Department"
                 fullWidth
-                value={department}
+                value={selectedDepartment}
                 onChange={(e) => setDepartment(e.target.value)}
+                disabled={
+                  isLoadingDepartments ||
+                  isDepartmentsError ||
+                  departments.length === 0
+                }
+                helperText={
+                  isLoadingDepartments ? "Loading departments..." : undefined
+                }
               >
-                {DEPARTMENTS.map(
+                {departments.map(
                   (dept) => (
-                    <MenuItem key={dept} value={dept}>
-                      {dept}
+                    <MenuItem key={dept.id} value={dept.name}>
+                      {dept.name}
                     </MenuItem>
                   ),
                 )}
@@ -383,7 +411,16 @@ export function CreateRequestDialog({
           <Button onClick={onClose} disabled={submitting}>
             Cancel
           </Button>
-          <Button type="submit" variant="contained" disabled={submitting}>
+          <Button
+            type="submit"
+            variant="contained"
+            disabled={
+              submitting ||
+              isLoadingDepartments ||
+              isDepartmentsError ||
+              departments.length === 0
+            }
+          >
             {submitting ? "Submitting..." : "Submit request"}
           </Button>
         </DialogActions>
