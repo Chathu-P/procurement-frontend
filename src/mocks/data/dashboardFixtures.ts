@@ -539,14 +539,6 @@ const dataEntryOperator: DashboardOverview = {
       requiredPermissions: ["MOCK_QUOTATION_VIEW"],
       destination: "/workflow/4",
     },
-    {
-      id: "supplier-records",
-      title: "Registered suppliers",
-      value: 10,
-      description: "Vendor master directory",
-      requiredPermissions: ["MOCK_SUPPLIER_MANAGE"],
-      destination: "/suppliers",
-    },
   ],
   pendingActions: [
     {
@@ -622,12 +614,6 @@ const dataEntryOperator: DashboardOverview = {
       label: "View drafts awaiting verification",
       destination: "/workflow/4",
       requiredPermissions: ["MOCK_QUOTATION_DRAFT_ENTRY"],
-    },
-    {
-      id: "manage-suppliers",
-      label: "Manage supplier directory",
-      destination: "/suppliers",
-      requiredPermissions: ["MOCK_SUPPLIER_MANAGE"],
     },
   ],
 };

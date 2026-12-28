@@ -24,7 +24,6 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
-import BusinessOutlinedIcon from "@mui/icons-material/BusinessOutlined";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Navigate,
@@ -206,15 +205,6 @@ export function WorkflowPhasePage() {
           </Typography>
         </Box>
         <Stack direction="row" gap={1.5} flexWrap="wrap">
-          {hasPermission("SUPPLIER_VIEW") && (
-            <Button
-              variant="outlined"
-              startIcon={<BusinessOutlinedIcon />}
-              onClick={() => navigate("/suppliers")}
-            >
-              Manage suppliers
-            </Button>
-          )}
           {hasPermission("REQUEST_CREATE") && (
             <Button
               variant="contained"

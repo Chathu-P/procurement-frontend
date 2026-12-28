@@ -233,14 +233,6 @@ export function buildDashboardOverview(
       requiredPermissions: ["PROCUREMENT_VIEW_FACULTY"],
     });
   }
-  if (has("SUPPLIER_VIEW")) {
-    quickActions.push({
-      id: "suppliers",
-      label: "Supplier directory",
-      destination: "/suppliers",
-      requiredPermissions: ["SUPPLIER_VIEW"],
-    });
-  }
   if (has("USER_VIEW")) {
     quickActions.push({
       id: "manage-users",

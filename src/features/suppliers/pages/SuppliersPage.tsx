@@ -194,12 +194,6 @@ export function SuppliersPage() {
         )}
       </Stack>
 
-      <Alert severity="info" sx={{ mb: 3 }}>
-        Suppliers are registered strictly as <strong>vendor master records</strong>{" "}
-        for quotation intake and purchase orders. There is{" "}
-        <strong>no supplier user role or login account</strong> in the system.
-      </Alert>
-
       <Paper variant="outlined" sx={{ p: 2.5, mb: 3 }}>
         <Stack spacing={2}>
           <TextField

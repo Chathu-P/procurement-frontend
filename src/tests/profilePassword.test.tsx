@@ -38,6 +38,8 @@ test("profile shows user details, the role and the direct permissions", () => {
   renderWithUser(<ProfilePage />);
 
   expect(screen.getAllByText("Kavindi Jayawardena").length).toBeGreaterThan(0);
+  expect(screen.queryByText("Account ID")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Lecturer")).toHaveLength(1);
   expect(screen.getByText("EMP-101")).toBeInTheDocument();
   expect(screen.getAllByText("Engineering").length).toBeGreaterThan(0);
   expect(screen.getAllByText("Applicant (Requester)").length).toBeGreaterThan(0);
